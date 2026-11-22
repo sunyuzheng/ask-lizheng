@@ -181,7 +181,8 @@ async def generate(args, token: str, client=None) -> dict:
         raise ValueError("Pinned semantic index is not ready")
     cached, vector_meta = await evidence.vectors(impl, cases, args.vectors_cache)
     model = args.model or impl.answers.DEFAULT_MODEL
-    backup = impl.answers.BACKUP_MODELS.get(model)
+    # Implementations before 2026-11-22 had a backup model; later ones have none.
+    backup = getattr(impl.answers, "BACKUP_MODELS", {}).get(model)
     prepared, inputs, metrics = {}, {}, {}
     for case in cases:
         case_id = case["id"]
@@ -254,7 +255,7 @@ async def generate(args, token: str, client=None) -> dict:
                             "source_snapshots": [p.evidence for p in passages], "public_source_snapshots": [p.source for p in passages],
                             "model_messages": impl.answers.answer_payload(model, inputs[case_id]["request"], passages)["messages"] if passages else []}
                     if passages:
-                        answer = await impl.answers.generate_answer(provider, token, model, inputs[case_id]["request"], passages, backup=backup, **kwargs)
+                        answer = await impl.answers.generate_answer(provider, token, model, inputs[case_id]["request"], passages, **({"backup": backup} if backup else {}), **kwargs)
                         row["validated_model_answer"] = answer.model_dump()
                     else:
                         answer = impl.selection.empty_answer()

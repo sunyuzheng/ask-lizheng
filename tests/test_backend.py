@@ -316,10 +316,11 @@ def test_matching_or_legacy_consent_binds_model_without_forwarding_field(context
         assert "ai_consent_model" not in recorded[0]
 
 
-@pytest.mark.parametrize("consent, backup_used", [({}, True), ({"ai_consent_model": "deepseek-v4-flash"}, False),
-                                                 ({"ai_consent_model": "deepseek-v4-flash", "ai_consent_backup": "gpt-5"}, True)])
-def test_the_backup_answers_only_where_it_was_named(context_pack, monkeypatch, consent, backup_used):
-    """Pages and the privacy policy name the backup; the app uses it once its consent named it."""
+@pytest.mark.parametrize("consent", [{}, {"ai_consent_model": "deepseek-v4-flash"},
+                                     {"ai_consent_model": "deepseek-v4-flash", "ai_consent_backup": "gpt-5"}])
+def test_only_the_configured_model_writes_the_answer(context_pack, monkeypatch, consent):
+    """No backup model since 2026-11-22: a request that fails before writing goes to the same model
+    once more, whatever the app's consent fields say (older app pages still send ai_consent_backup)."""
     monkeypatch.setenv("AI_BUILDER_TOKEN", "synthetic-placeholder-token")
     monkeypatch.delenv("AI_MODEL", raising=False)
     calls = []
@@ -329,17 +330,14 @@ def test_the_backup_answers_only_where_it_was_named(context_pack, monkeypatch, c
         calls.append(body["model"])
         prompt = json.loads(body["messages"][1]["content"])
         assert "ai_consent_backup" not in prompt and "ai_consent_model" not in prompt
-        if body["model"] == "deepseek-v4-flash":
+        if len(calls) == 1:
             return httpx.Response(503, json={})
         return httpx.Response(200, json={"choices": [{"message": {"content": answer_for().model_dump_json()}, "finish_reason": "stop"}]})
 
     with TestClient(create_app(context_pack, httpx.MockTransport(provider))) as client:
-        assert client.get("/api/meta").json()["backup_model"] == "gpt-5"
+        assert "backup_model" not in client.get("/api/meta").json()
         result = events(client.post("/api/ask", json={"question": "职业选择怎么做", **consent}))[-1][1]
-    if backup_used:
-        assert result["status"] == "answered" and calls == ["deepseek-v4-flash", "gpt-5"]
-    else:
-        assert result["status"] == "sources-only" and result["retryable"] and calls == ["deepseek-v4-flash"]
+    assert result["status"] == "answered" and calls == ["deepseek-v4-flash", "deepseek-v4-flash"]
 
 
 def test_consent_model_field_is_bounded(context_pack):
@@ -599,8 +597,9 @@ def test_provider_failure_preserves_retrieved_sources(context_pack, monkeypatch,
         assert result["status"] == "sources-only" and result["sources"]
         assert result["limitations"]
         assert result["retryable"] and result["failure_code"]
-        # A wrong answer gets one repair; a model that fails before writing gets the backup once.
-        assert len(attempts) == 2
+        # A wrong answer gets one repair; a request that fails before writing is made once more;
+        # a refused one (busy, not available) is not.
+        assert len(attempts) == (1 if failure in {"busy", "bad-auth"} else 2)
 
 
 def test_unsupported_question_does_not_call_provider(context_pack, monkeypatch):

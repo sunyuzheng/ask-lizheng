@@ -2,7 +2,7 @@
 
 目标是让读者依据可核对的公开原文理解问题、作有条件的应用判断，或找到值得读的资料。检索到了某份文档、JSON 合法、文字更短，都不等于完成了这个目标。
 
-本合同说明职责和取舍；运行时的验收标准、写法默认及完整输出示例只有一个出处：[server/answer_contract.py](../server/answer_contract.py)。主模型与备用模型使用同一份说明，接口必需的 schema 和流式字段顺序由 [answers.py](../server/answers.py) 适配。历史产品决定仍由 [PRODUCT.md](PRODUCT.md) 维护；公开资料的事实与许可仍由 [Open Context](https://github.com/sunyuzheng/lizheng-open-context/tree/7095f8de26f393966a36a5e2b9286084e1893000) 维护。
+本合同说明职责和取舍；运行时的验收标准、写法默认及完整输出示例只有一个出处：[server/answer_contract.py](../server/answer_contract.py)。所有回答模型使用同一份说明，接口必需的 schema 和流式字段顺序由 [answers.py](../server/answers.py) 适配。历史产品决定仍由 [PRODUCT.md](PRODUCT.md) 维护；公开资料的事实与许可仍由 [Open Context](https://github.com/sunyuzheng/lizheng-open-context/tree/7095f8de26f393966a36a5e2b9286084e1893000) 维护。
 
 ## 职责与验收
 

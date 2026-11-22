@@ -17,14 +17,16 @@ from .answer_contract import model_evidence, system_prompt
 
 ANSWER_BUDGET_SECONDS = 85
 DEFAULT_MODEL = "deepseek-v4-flash"
-# A backup writes the answer when the answering model has written nothing for FIRST_CONTENT_SECONDS,
-# or failed before it wrote anything (2026-10-15, the owner: on that morning, Beijing time,
-# DeepSeek through Builder Space stalled for over an hour and five questions ran out of time).
-# OpenAI already receives every question to find sources; pages, the app's consent and the
-# privacy policy say it also writes the answer then (/api/meta backup_model).
-BACKUP_MODELS = {"deepseek-v4-flash": "gpt-5", "deepseek-v4-pro": "gpt-5"}
+# A model here is asked once more when it has written nothing for FIRST_CONTENT_SECONDS, or the
+# request failed before it wrote anything (2026-10-15, the owner: on that morning, Beijing time,
+# DeepSeek through Builder Space stalled on single requests for over an hour while others
+# answered in seconds, and five questions ran out of time). Until 2026-11-22 the second request
+# went to a backup model, OpenAI's gpt-5; the owner removed it for compliance in China mainland.
+# Only the configured model writes answers: no other provider receives the question to write one.
+# (A request is watched only while it streams, so of these it applies to deepseek-v4-flash today.)
+RETRY_MODELS = {"deepseek-v4-flash", "deepseek-v4-pro"}
 FIRST_CONTENT_SECONDS = 30
-BACKUP_MIN_SECONDS = 20
+RETRY_MIN_SECONDS = 20
 
 
 def model_options(model: str) -> dict:
@@ -259,23 +261,23 @@ class ProviderStalled(Exception):
 
 
 async def generate_answer(client: httpx.AsyncClient, token: str, model: str, request: dict, passages: list[Passage],
-                          on_progress=None, on_partial=None, backup: str | None = None, deadline=None) -> ModelAnswer:
-    """The answer to one question, within one wall-clock budget. With a backup, a model that has
-    written nothing after FIRST_CONTENT_SECONDS (or failed first) hands the question to it once."""
+                          on_progress=None, on_partial=None, deadline=None) -> ModelAnswer:
+    """The answer to one question, within one wall-clock budget. A model in RETRY_MODELS that has
+    written nothing after FIRST_CONTENT_SECONDS (or whose request failed first) is asked once more."""
     deadline = deadline if deadline is not None else time.monotonic() + ANSWER_BUDGET_SECONDS
-    if not backup or backup == model:
+    if model not in RETRY_MODELS:
         return await answer_with(client, token, model, request, passages, deadline, on_progress, on_partial)
     try:
         return await answer_with(client, token, model, request, passages, deadline, on_progress, on_partial,
                                  first_content=FIRST_CONTENT_SECONDS)
     except ProviderStalled:
-        if deadline - time.monotonic() < BACKUP_MIN_SECONDS:
+        if deadline - time.monotonic() < RETRY_MIN_SECONDS:
             raise ProviderFailure("provider_timeout") from None
     if on_progress:
-        await on_progress({"stage": "thinking", "message": "回答模型没有及时回应，已换备用模型重新整理回答…"})
-    answer = await answer_with(client, token, backup, request, passages, deadline, on_progress, on_partial)
-    # No question or answer text in the log: which model stalled and which one answered.
-    sys.stderr.write(f"ask: {model} wrote nothing in time; {backup} answered\n")
+        await on_progress({"stage": "thinking", "message": "回答模型没有及时回应，正在重新请求…"})
+    answer = await answer_with(client, token, model, request, passages, deadline, on_progress, on_partial)
+    # No question or answer text in the log: only that the first request stalled and the second answered.
+    sys.stderr.write(f"ask: {model} wrote nothing in time; asked again and it answered\n")
     sys.stderr.flush()
     return answer
 
@@ -366,7 +368,9 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                 continue
             failure = ProviderFailure("invalid_answer")
         except ProviderFailure as exc:
-            if waiting and exc.code != "invalid_answer":
+            # Asking the same model again helps with a failed or stalled request, not with a
+            # refused one (busy, or not available to this account).
+            if waiting and exc.code in {"provider_unavailable", "provider_timeout"}:
                 raise ProviderStalled() from None
             failure = exc
         except (httpx.TimeoutException, TimeoutError):

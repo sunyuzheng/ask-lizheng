@@ -1,5 +1,9 @@
 # 更新记录
 
+## 2026-11-22 删掉备用模型，卡住时向同一个模型再请求一次
+
+立正为中国大陆合规决定删掉 `gpt-5` 备用：回答只由配置的模型（DeepSeek）写，任何情况下都不交给另一家模型。`server/answers.py`：`BACKUP_MODELS` 换成 `RETRY_MODELS`，30秒没开始写或请求在写之前失败（超时、断网、服务端错误）时向同一个模型再请求一次，限流和授权错误不重试；`generate_answer` 不再有 `backup` 参数。`server/app.py`：`/api/meta` 不再带 `backup_model`，旧 App 页面发来的 `ai_consent_backup` 照收不用。页面（`src/public-qa.js`、`src/main.jsx`）删掉「它没有及时回应时改由…写」和同意弹窗、说明里的对应文字，不再发 `ai_consent_backup`。OpenAI 仍只用来匹配资料。见 [PRODUCT.md](docs/PRODUCT.md)「删掉备用模型」。
+
 ## 2026-11-10 总结句一写好就先显示
 
 模型按 status、summary、sections 的顺序写，总结句最先写好，但此前流式过程只发写完的段落，总结句要等整篇完成才随 result 出现。现在总结句在流里完整出现并通过和最终回答同样的检查后，就在 `partial` 事件里带上 `summary`（`server/answers.py`：`completed_parts`、`checked_summary`、`partial_answer`；每条文字的检查从 `validate_answer` 里抽成 `validate_text`，流式和最终共用；措辞和角标照 `assemble_answer(final=False)`）。没通过就不带，照旧等最终结果；status 不是 answered 的回复仍然什么都不提前显示；回答合同的边界没有放宽。页面 `Working`：「正在写的回答」挪到问题下面、材料地图上面，先总结句（`.summary` 的样式）再各段；原来排在地图和回答思路之后，总结句会落在第一屏以外。修正阶段（repairing）连总结句一起撤回（`src/answer-draft.js`）。本机假回答服务（`scripts/page_rig.mjs`）照新顺序送事件，问题里带「修正」会撤回重写；走查（`scripts/page_walkthrough.mjs`）多查总结句先于各段出现且在第一屏内、修正时撤回。接口见 docs/API.md。

@@ -145,26 +145,27 @@ def test_stream_transport_failure_ends_without_automatic_model_retry(index,monke
     assert len(calls)==1 and closed
 
 
-# The backup (2026-10-15): when the answering model has written nothing in time, or failed before
-# it wrote anything, the question goes once to the backup within the same budget.
-def backup_run(index, monkeypatch, primary, budget=5.0, backup_after=.05, least=.1):
+# Asked once more (2026-10-15; the same model since 2026-11-22, when the backup model was removed):
+# when the answering model has written nothing in time, or its request failed before it wrote
+# anything, the question goes to it once more within the same budget. No other model is asked.
+def retry_run(index, monkeypatch, first, budget=5.0, retry_after=.05, least=.1, model='deepseek-v4-flash'):
     import time
     monkeypatch.setattr('server.answers.ANSWER_BUDGET_SECONDS', budget)
-    monkeypatch.setattr('server.answers.FIRST_CONTENT_SECONDS', backup_after)
-    monkeypatch.setattr('server.answers.BACKUP_MIN_SECONDS', least)
+    monkeypatch.setattr('server.answers.FIRST_CONTENT_SECONDS', retry_after)
+    monkeypatch.setattr('server.answers.RETRY_MIN_SECONDS', least)
     passages = index.retrieve('职业选择'); value = answer(); calls = []; progress = []
     def provider(request):
         body = json.loads(request.content); calls.append(body['model'])
-        if body['model'] == 'gpt-5':
-            return httpx.Response(200, json={'choices': [{'message': {'content': value.model_dump_json()}, 'finish_reason': 'stop'}]})
-        return primary(value)
+        if len(calls) > 1:
+            return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=delta(prefix(value) + suffix(value)) + END)
+        return first(value)
     async def note(item): progress.append(item)
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
             start = time.monotonic()
             try:
-                return await generate_answer(client, 'synthetic-token', 'deepseek-v4-flash', {'question': '职业选择'}, passages,
-                                             on_progress=note, backup='gpt-5'), time.monotonic() - start
+                return await generate_answer(client, 'synthetic-token', model, {'question': '职业选择'}, passages,
+                                             on_progress=note), time.monotonic() - start
             except ProviderFailure as error:
                 return error, time.monotonic() - start
     result, seconds = asyncio.run(run())
@@ -179,15 +180,22 @@ def silent_then(value, wait):
     return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=Bytes())
 
 
-def test_the_backup_answers_when_the_model_writes_nothing_in_time(index, monkeypatch):
-    result, seconds, calls, progress, value = backup_run(index, monkeypatch, lambda value: silent_then(value, 1))
-    assert result == value and calls == ['deepseek-v4-flash', 'gpt-5'] and seconds < .8
-    assert any('备用模型' in item['message'] for item in progress)
+def test_the_model_is_asked_again_when_it_writes_nothing_in_time(index, monkeypatch):
+    result, seconds, calls, progress, value = retry_run(index, monkeypatch, lambda value: silent_then(value, 1))
+    assert result == value and calls == ['deepseek-v4-flash', 'deepseek-v4-flash'] and seconds < .8
+    assert any('重新请求' in item['message'] for item in progress)
+    assert not any('备用' in item['message'] for item in progress)
 
 
-def test_the_backup_answers_when_the_model_fails_before_writing(index, monkeypatch):
-    result, _, calls, _, value = backup_run(index, monkeypatch, lambda value: httpx.Response(503, json={}))
-    assert result == value and calls == ['deepseek-v4-flash', 'gpt-5']
+def test_the_model_is_asked_again_when_its_request_fails_before_writing(index, monkeypatch):
+    result, _, calls, _, value = retry_run(index, monkeypatch, lambda value: httpx.Response(503, json={}))
+    assert result == value and calls == ['deepseek-v4-flash', 'deepseek-v4-flash']
+
+
+@pytest.mark.parametrize('status, code', [(429, 'provider_busy'), (401, 'model_unavailable')])
+def test_a_refused_request_is_not_asked_again(index, monkeypatch, status, code):
+    result, _, calls, _, _ = retry_run(index, monkeypatch, lambda value: httpx.Response(status, json={}))
+    assert isinstance(result, ProviderFailure) and result.code == code and calls == ['deepseek-v4-flash']
 
 
 def test_a_model_that_has_begun_writing_keeps_its_budget(index, monkeypatch):
@@ -198,14 +206,22 @@ def test_a_model_that_has_begun_writing_keeps_its_budget(index, monkeypatch):
                 await asyncio.sleep(.2)  # longer than the wait for first words, within the budget
                 yield delta(suffix(value)); yield END
         return httpx.Response(200, headers={'content-type': 'text/event-stream'}, stream=Bytes())
-    result, _, calls, progress, value = backup_run(index, monkeypatch, writes_then_pauses)
+    result, _, calls, progress, value = retry_run(index, monkeypatch, writes_then_pauses)
     assert result == value and calls == ['deepseek-v4-flash']
-    assert not any('备用模型' in item['message'] for item in progress)
+    assert not any('重新请求' in item['message'] for item in progress)
 
 
-def test_no_backup_without_time_left_for_it(index, monkeypatch):
-    result, _, calls, _, _ = backup_run(index, monkeypatch, lambda value: silent_then(value, 1), least=10)
+def test_not_asked_again_without_time_left_for_it(index, monkeypatch):
+    result, _, calls, _, _ = retry_run(index, monkeypatch, lambda value: silent_then(value, 1), least=10)
     assert isinstance(result, ProviderFailure) and result.code == 'provider_timeout' and calls == ['deepseek-v4-flash']
+
+
+def test_no_other_model_ever_writes_the_answer():
+    """2026-11-22, the owner, for compliance in China mainland: there is no backup model."""
+    import inspect
+    import server.answers
+    assert not hasattr(server.answers, 'BACKUP_MODELS')
+    assert 'backup' not in inspect.signature(generate_answer).parameters
 
 
 # The summary first (2026-11-10): the model writes it before the sections, so readers get the

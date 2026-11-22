@@ -25,7 +25,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .answers import ANSWER_BUDGET_SECONDS, BACKUP_MODELS, DEFAULT_MODEL, ProviderFailure, assemble_answer, attribution_clarification, generate_answer, guest_reading_result, model_options, sources_only, unsupported_result
+from .answers import ANSWER_BUDGET_SECONDS, DEFAULT_MODEL, ProviderFailure, assemble_answer, attribution_clarification, generate_answer, guest_reading_result, model_options, sources_only, unsupported_result
 from .evidence_selection import empty_answer, select_evidence
 from .query_context import uses_previous_question
 from .answer_contract import VERSION as ANSWER_CONTRACT_VERSION, engine_fingerprint
@@ -70,8 +70,8 @@ class AskRequest(BaseModel):
     intent: Intent = "understand"
     history: list[HistoryItem] = Field(default_factory=list, max_length=6)
     ai_consent_model: str | None = Field(default=None, min_length=1, max_length=128)
-    # The backup the app's consent named (/api/meta backup_model); an app page that did not name it
-    # gets no backup.
+    # App pages loaded before 2026-11-22 send the backup model their consent named. There is no
+    # backup model any more: the field is accepted and ignored.
     ai_consent_backup: str | None = Field(default=None, min_length=1, max_length=128)
     query_log_notice: Literal["v1", "v3", "v4"] | None = None
     conversation_id: str | None = Field(default=None, max_length=36)
@@ -286,8 +286,6 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         return {**application.state.index.metadata(), "model_ready": ready, "semantic_ready": application.state.semantic.ready,
                 "answer_contract_version": ANSWER_CONTRACT_VERSION, "answer_engine_sha256": engine_fingerprint(),
                 "model": model, "reasoning_effort": model_options(model).get("reasoning_effort"), "mode": "live" if ready else "search-only",
-                # Writes the answer when the model has written nothing in time (answers.BACKUP_MODELS).
-                "backup_model": BACKUP_MODELS.get(model),
                 "query_logging": {"enabled": bool(application.state.query_records.secret and application.state.quota.enabled and application.state.quota.ready), "retention_days": 30},
                 # v4: answers may be published, as asked since 2026-10-05 (public_display "as_asked"; before,
                 # "deidentified"). The situation is not kept (since 2026-10-04); pages say so when
@@ -358,10 +356,6 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
     @application.post("/api/ask")
     async def ask(request: Request, payload: AskRequest):
         current_model = os.getenv("AI_MODEL", DEFAULT_MODEL)
-        # Pages and the privacy policy name the backup; in the app it is used once its consent named it.
-        backup_model = BACKUP_MODELS.get(current_model)
-        if payload.ai_consent_model is not None and payload.ai_consent_backup != backup_model:
-            backup_model = None
         if payload.ai_consent_model is not None and payload.ai_consent_model != current_model:
             return JSONResponse(status_code=409, content={"code": "ai_consent_changed", "model": current_model},
                                 headers={"X-Ask-Error-Code": "ai_consent_changed"})
@@ -591,7 +585,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                             cards = application.state.index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
                             await updates.put({"_event": "approach", **answer_approach(payload.intent, passages, cards)})
                             await updates.put({"stage": "thinking", "message": f"已选出 {len(passages)} 个相关片段，正在根据原文整理回答…"})
-                            return await generate_answer(application.state.provider, token, current_model, {**answer_request, "reasoning_cards": cards}, passages, on_progress=updates.put, on_partial=partial, backup=backup_model, deadline=deadline)
+                            return await generate_answer(application.state.provider, token, current_model, {**answer_request, "reasoning_cards": cards}, passages, on_progress=updates.put, on_partial=partial, deadline=deadline)
                         finally:
                             await updates.put(None)
                     generation_task = asyncio.create_task(generate())
