@@ -332,6 +332,7 @@ class ContextIndex:
         self.by_participant: dict[str, list[int]] = {}
         self._attributed_speakers: set[str] = set()
         self.names = NameIndex.from_catalog({})
+        self.fact_catalog = None
 
     def load(self) -> None:
         lock_path = self.root.parent / "context-lock.json"
@@ -379,6 +380,8 @@ class ContextIndex:
         self.documents = DocumentView(self.store, module.Document)
         from .context_architecture import restore
         self.architecture = restore(self.root, self.documents, self.store.meta("cards", {}))
+        from .current_facts import FactCatalog
+        self.fact_catalog = FactCatalog.load(self)
 
     def _store(self, pinned: bool) -> Store:
         """The store of this release: kept beside a pinned pack (built into the image), in memory for
@@ -486,11 +489,21 @@ class ContextIndex:
             query += " " + str(previous)[:500]
         return query
 
+    def factual_lookup(self, question, context="", history=None, *, intent="understand", supplement=False):
+        if self.fact_catalog is None:
+            return None
+        query = self.retrieval_query(question, history)
+        return self.fact_catalog.lookup(question, history, intent=intent, context=context,
+                                        other_people=self.participant_entities(query), supplement=supplement)
+
     def retrieve(self, question: str, context: str = "", history: list | None = None, limit: int = 16, semantic_candidates: list | None = None, *, intent: str = "find") -> list[Passage]:
         if intent not in {"find", "understand", "apply"}:
             raise ValueError("Invalid retrieval intent")
         if not self.briefs:
             return []
+        lookup = self.factual_lookup(question, context, history, intent=intent)
+        if lookup is not None:
+            return lookup.passages[:limit]
         briefs = self.briefs
         history = history or []
         query = self.retrieval_query(question, history)
@@ -654,10 +667,20 @@ class ContextIndex:
             if briefs[index].data_layer == "raw"
             and briefs[index].speaker_id not in {"", "unknown"}
         }
-        passages = []
+        # Application and explanation may need more than a fact. Put the
+        # exact, eligible window in the ordinary selection pool once. Do not
+        # apply the extractive output contract to this broader answer.
+        support = self.factual_lookup(question, context, history, intent=intent, supplement=True)
+        passages = [Passage(p.source, {**p.evidence, "supplement": True}, False)
+                    for p in support.passages[:limit]] if support and not support.gap else []
+        pinned_paths = {p.evidence["source_path"] for p in passages}
         for score, index in ranked:
+            if len(passages) >= limit:
+                break
             row = briefs[index]
             doc = self.documents[index]
+            if doc.path in pinned_paths:
+                continue
             target_seconds = None
             # Read the surrounding exchange when a speaker-only projection wins.
             # Its published unit IDs/timebase, not the roster, bind attribution.
@@ -717,38 +740,8 @@ class ContextIndex:
             if timestamp_url:
                 url = timestamp_url
             source_id = "S" + str(len(passages) + 1)
-            reason = "可回到原文核对这部分判断"
-            if is_discovery(doc):
-                reason = "标题或嘉宾信息相关；只可用于找资料，未收录正文"
-            source = {
-                "id": source_id, "title": doc.title, "url": url,
-                "date": doc.original_published_at or doc.published_at,
-                "excerpt": excerpt, "author": doc.original_author or doc.author or "作者未标明",
-                "source_type": doc.source_type, "reason": reason,
-                "attribution_note": doc.attribution_note,
-                "evidence_role": doc.evidence_role or ("metadata-only" if is_discovery(doc) else "unclassified"),
-            }
-            # These verified corpus fields describe the original video and its
-            # separately public transcript; model output never owns access labels.
-            for key in SOURCE_ACCESS_FIELDS:
-                value = getattr(doc, key, "")
-                if isinstance(value, str) and value:
-                    source[key] = value
-            for key in SOURCE_ATTRIBUTION_FIELDS:
-                value = getattr(doc, key, "")
-                if isinstance(value, str) and value:
-                    source[key] = value
-            if not is_discovery(doc) and doc.path.startswith(("corpus/", "context/", "examples/")):
-                source["public_copy_url"] = "https://github.com/sunyuzheng/lizheng-open-context/blob/" + self.source_revision + "/" + quote(doc.path, safe="/")
-            if timestamp:
-                source["timecode"] = timestamp
-            evidence = {**source, **self.name_evidence(getattr(doc, "participant_entity_ids", "").split("；")),
-                        "document_id": doc.id, "docindex": index, "source_path": doc.path, "source_family": family, "source_context": doc.source_context,
-                        "yuzheng_stance_weight": doc.yuzheng_stance_weight,
-                        "content_origin": doc.content_origin, "publisher": doc.publisher,
-                        "generation_method": doc.generation_method,
-                        "rights_scope": getattr(doc, "rights_scope", ""), "license": getattr(doc, "license", ""),
-                        "discovery_only": is_discovery(doc), "section": doc.section}
+            passage = self.passage(index, doc, source_id, url, excerpt, timestamp)
+            source, evidence = passage.source, passage.evidence
             if getattr(doc, "dialogue_units", None):
                 from .dialogue_evidence import render, window
                 units = window(doc.dialogue_units, excerpt_terms, excerpt_weights, center_time=target_seconds)
@@ -761,12 +754,46 @@ class ContextIndex:
                 if getattr(doc, "timestamp_mode", "") != "display-only" and url.startswith("https://www.youtube.com/watch?v="):
                     source["url"] = url.split("&t=", 1)[0] + f"&t={first}s"
                 evidence.update({k: v for k, v in source.items() if k != "excerpt"})
-            passages.append(Passage(source, evidence, is_discovery(doc)))
-            if len(passages) >= limit:
-                break
+            passages.append(passage)
         # A named programme remains reachable even when its conversation has
         # no attributable own statements. Return its entry, not guest speech.
         return passages or (self.programme_discovery(query, limit) if participants else [])
+
+    def passage(self, index, doc, source_id, url, excerpt, timestamp="") -> Passage:
+        """Bind a window of the original to its public projection and model provenance."""
+        reason = "可回到原文核对这部分判断"
+        if is_discovery(doc):
+            reason = "标题或嘉宾信息相关；只可用于找资料，未收录正文"
+        source = {
+            "id": source_id, "title": doc.title, "url": url,
+            "date": doc.original_published_at or doc.published_at,
+            "excerpt": excerpt, "author": doc.original_author or doc.author or "作者未标明",
+            "source_type": doc.source_type, "reason": reason,
+            "attribution_note": doc.attribution_note,
+            "evidence_role": doc.evidence_role or ("metadata-only" if is_discovery(doc) else "unclassified"),
+        }
+        # These verified corpus fields describe the original video and its
+        # separately public transcript; model output never owns access labels.
+        for key in SOURCE_ACCESS_FIELDS:
+            value = getattr(doc, key, "")
+            if isinstance(value, str) and value:
+                source[key] = value
+        for key in SOURCE_ATTRIBUTION_FIELDS:
+            value = getattr(doc, key, "")
+            if isinstance(value, str) and value:
+                source[key] = value
+        if not is_discovery(doc) and doc.path.startswith(("corpus/", "context/", "examples/")):
+            source["public_copy_url"] = "https://github.com/sunyuzheng/lizheng-open-context/blob/" + self.source_revision + "/" + quote(doc.path, safe="/")
+        if timestamp:
+            source["timecode"] = timestamp
+        evidence = {**source, **self.name_evidence(getattr(doc, "participant_entity_ids", "").split("；")),
+                    "document_id": doc.id, "docindex": index, "source_path": doc.path, "source_family": self.briefs[index].family, "source_context": doc.source_context,
+                    "yuzheng_stance_weight": doc.yuzheng_stance_weight,
+                    "content_origin": doc.content_origin, "publisher": doc.publisher,
+                    "generation_method": doc.generation_method,
+                    "rights_scope": getattr(doc, "rights_scope", ""), "license": getattr(doc, "license", ""),
+                    "discovery_only": is_discovery(doc), "section": doc.section}
+        return Passage(source, evidence, is_discovery(doc))
 
     def programme_discovery(self, query: str, limit: int = 8) -> list[Passage]:
         identities = self.participant_entities(query)

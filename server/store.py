@@ -176,6 +176,11 @@ class Store:
             row = self.connection.execute("SELECT i FROM docs WHERE path = ? AND id = ? ORDER BY i LIMIT 1", (path, document_id)).fetchone()
         return row[0] if row else None
 
+    def at_path(self, path: str) -> list[int]:
+        """Locate an explicitly cited release file using the existing docs_place index."""
+        with self._read_lock:
+            return [row[0] for row in self.connection.execute("SELECT i FROM docs WHERE path = ? ORDER BY i", (path,))]
+
     def first_with_source(self, source_id: str) -> int | None:
         with self._read_lock:
             row = self.connection.execute("SELECT i FROM docs WHERE source_id = ? ORDER BY i LIMIT 1", (source_id,)).fetchone()

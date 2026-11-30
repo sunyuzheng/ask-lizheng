@@ -520,31 +520,35 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                     return
                 yield sse("progress", {"stage": "retrieving", "message": "正在查找相关公开材料…"}) + STREAM_HEARTBEAT
                 token = os.getenv("AI_BUILDER_TOKEN", "")
-                semantic_query = payload.question + "\n" + payload.context
-                if uses_previous_question(payload.question, payload.history):
-                    semantic_query += "\n" + payload.history[-1].question
-                # Start the network lookup alongside local retrieval. Readers
-                # can open actual public excerpts without waiting on either AI call.
-                semantic_task = asyncio.create_task(application.state.semantic.candidates(application.state.provider, token, semantic_query))
-                try:
-                    passages = await asyncio.to_thread(application.state.index.retrieve, payload.question, payload.context, payload.history, 12, intent=payload.intent)
-                    if passages:
-                        yield sse("sources", {"phase": "initial", "provisional": True, "sources": [passage.source for passage in passages[:5]], "candidates": map_candidates(passages)})
-                    # The padding sends these now: proxies hold small frames, and without it the
-                    # materials found here reached readers only with what follows the semantic
-                    # search, seconds later (2026-10-15).
-                    yield sse("progress", {"stage": "matching", "message": "正在匹配意思相近的材料，并合并重复出处…"}) + STREAM_HEARTBEAT
-                    while not semantic_task.done():
-                        done, _ = await asyncio.wait({semantic_task}, timeout=STREAM_HEARTBEAT_SECONDS)
-                        if not done:
-                            yield STREAM_HEARTBEAT
-                    semantic_candidates = await semantic_task
-                finally:
-                    if not semantic_task.done():
-                        semantic_task.cancel()
-                    await asyncio.gather(semantic_task, return_exceptions=True)
-                if semantic_candidates:
-                    passages = await asyncio.to_thread(application.state.index.retrieve, payload.question, payload.context, payload.history, 12, semantic_candidates, intent=payload.intent)
+                lookup = application.state.index.factual_lookup(payload.question, payload.context, payload.history, intent=payload.intent)
+                if lookup is not None:
+                    passages, semantic_candidates = lookup.passages, []
+                else:
+                    semantic_query = payload.question + "\n" + payload.context
+                    if uses_previous_question(payload.question, payload.history):
+                        semantic_query += "\n" + payload.history[-1].question
+                    # Start the network lookup alongside local retrieval. Readers
+                    # can open actual public excerpts without waiting on either AI call.
+                    semantic_task = asyncio.create_task(application.state.semantic.candidates(application.state.provider, token, semantic_query))
+                    try:
+                        passages = await asyncio.to_thread(application.state.index.retrieve, payload.question, payload.context, payload.history, 12, intent=payload.intent)
+                        if passages:
+                            yield sse("sources", {"phase": "initial", "provisional": True, "sources": [passage.source for passage in passages[:5]], "candidates": map_candidates(passages)})
+                        # The padding sends these now: proxies hold small frames, and without it the
+                        # materials found here reached readers only with what follows the semantic
+                        # search, seconds later (2026-10-15).
+                        yield sse("progress", {"stage": "matching", "message": "正在匹配意思相近的材料，并合并重复出处…"}) + STREAM_HEARTBEAT
+                        while not semantic_task.done():
+                            done, _ = await asyncio.wait({semantic_task}, timeout=STREAM_HEARTBEAT_SECONDS)
+                            if not done:
+                                yield STREAM_HEARTBEAT
+                        semantic_candidates = await semantic_task
+                    finally:
+                        if not semantic_task.done():
+                            semantic_task.cancel()
+                        await asyncio.gather(semantic_task, return_exceptions=True)
+                    if semantic_candidates:
+                        passages = await asyncio.to_thread(application.state.index.retrieve, payload.question, payload.context, payload.history, 12, semantic_candidates, intent=payload.intent)
                 yield sse("sources", {"phase": "matched", "provisional": True, "sources": [passage.source for passage in passages[:5]], "candidates": map_candidates(passages)})
                 if await request.is_disconnected():
                     return
@@ -559,6 +563,12 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 if named:
                     people = sorted(application.state.index.entity_label(identity) for identity in named)
                     yield sse("result", await settled_result(guest_reading_result(passages, people)))
+                    return
+                if lookup is not None and lookup.gap:
+                    reason = "当前一手资料不足以完整回答这个问题。"
+                    result = sources_only(passages, reason) if passages else unsupported_result([])
+                    result["limitations"] = reason
+                    yield sse("result", await settled_result(result))
                     return
                 if not token:
                     yield sse("result", await settled_result(sources_only(passages, "当前没有连接 AI 模型；这里展示的是公开资料检索结果。", payload.intent)))
@@ -577,12 +587,13 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         try:
                             deadline = time.monotonic() + ANSWER_BUDGET_SECONDS
                             answer_request = payload.model_dump(exclude={"query_log_notice", "conversation_id", "ai_consent_model", "ai_consent_backup"})
-                            passages = await select_evidence(application.state.provider, token, current_model, answer_request, passages)
+                            if lookup is None:
+                                passages = await select_evidence(application.state.provider, token, current_model, answer_request, passages)
                             await updates.put({"_event": "sources", "phase": "matched", "provisional": True,
                                                "sources": [p.source for p in passages[:5]], "candidates": map_candidates(passages)})
                             if not passages:
                                 return empty_answer()
-                            cards = application.state.index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
+                            cards = [] if lookup is not None else application.state.index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
                             await updates.put({"_event": "approach", **answer_approach(payload.intent, passages, cards)})
                             await updates.put({"stage": "thinking", "message": f"已选出 {len(passages)} 个相关片段，正在根据原文整理回答…"})
                             return await generate_answer(application.state.provider, token, current_model, {**answer_request, "reasoning_cards": cards}, passages, on_progress=updates.put, on_partial=partial, deadline=deadline)

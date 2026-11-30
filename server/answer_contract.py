@@ -10,7 +10,7 @@ import hashlib
 from functools import lru_cache
 from pathlib import Path
 
-VERSION = "2026-11-28.1"
+VERSION = "2026-11-30.1"
 GOAL = "根据可核对的公开原文，帮助读者理解问题、作有条件的应用判断，或找到值得读的资料。"
 
 
@@ -150,4 +150,6 @@ def model_evidence(passage) -> dict:
             "author": passage.source.get("author", "未标明"),
             "source_type": passage.source.get("source_type", "未标明"),
             "date": passage.source.get("date", ""), "excerpt": passage.evidence.get("excerpt", ""),
-            "attribution": attribution, "discovery_only": passage.discovery}
+            "attribution": attribution, "discovery_only": passage.discovery,
+            **({"subject": passage.evidence["fact_subject"], "scope": passage.evidence["fact_scope"]}
+               if "fact_subject" in passage.evidence else {})}

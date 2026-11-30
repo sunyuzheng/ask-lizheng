@@ -283,6 +283,7 @@ async def generate_answer(client: httpx.AsyncClient, token: str, model: str, req
 
 
 def answer_payload(model: str, request: dict, passages: list[Passage]) -> dict:
+    from .current_facts import constrained, lookup_instructions
     payload = {
         "model": model, "stream": model in {"grok-4.5", "deepseek-v4-flash"}, "temperature": .35, "max_tokens": 4000,
         "messages": [
@@ -291,6 +292,8 @@ def answer_payload(model: str, request: dict, passages: list[Passage]) -> dict:
         ],
         "response_format": {"type": "json_schema", "json_schema": {"name": "public_context_answer", "strict": True, "schema": strict_schema()}},
     }
+    if constrained(passages):
+        payload["messages"][0]["content"] += "\n" + lookup_instructions(passages)
     payload.update(model_options(model))
     if payload["stream"]:
         payload["messages"][0]["content"] += "\n为逐段展示，JSON 顶层字段按 status、summary、sections、followups、clarifying_questions、limitations、source_reasons、slug 的顺序输出；先确定 status，再写 sections。"
@@ -306,6 +309,12 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                       on_progress=None, on_partial=None, first_content: float | None = None) -> ModelAnswer:
     """One model's answer by the shared deadline. With first_content, a streamed first attempt that
     has written nothing by then, or fails before it writes, raises ProviderStalled."""
+    from .current_facts import constrained, validates_lookup
+    fact_lookup = constrained(passages)
+    if fact_lookup:
+        # A coherent group (including summary, headings and gaps) is only
+        # known after the final validation; never stream a speculative fact.
+        on_partial = None
     payload = answer_payload(model, request, passages)
     watch = first_content is not None and payload["stream"]
     loop = asyncio.get_running_loop()
@@ -357,6 +366,8 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                 raise InvalidAnswer("输出不是完整、有效且符合 schema 的 JSON；请检查所有字段及数量和长度限制。") from None
             normalize_source_bindings(answer, passages)
             validate_answer(answer, passages)
+            if fact_lookup and not validates_lookup(answer, passages):
+                raise InvalidAnswer("请逐行使用提供的完整事实陈述及其编号，标题用对应 subject 或公开说明，其余可选内容留空。")
             return answer
         except InvalidAnswer as exc:
             if not attempt:
@@ -654,11 +665,12 @@ def assemble_answer(answer: ModelAnswer, passages: list[Passage], final: bool = 
     """The answer as readers get it: server-owned sources, and no source number except as a mark.
     A partial answer keeps the model's numbers, since pages match its sources by number to the
     candidates already shown; the final one is numbered 1 to n."""
+    from .current_facts import bound_summary
     titles = {passage.source["id"]: short_title(passage.source["title"]) for passage in passages}
     known = set(titles)
     # The limits are the model's own (ModelAnswer, AnswerSection, validate_answer), which the archive checks again.
     answer = answer.model_copy(update={
-        "summary": cite_before_stop(unlabeled(answer.summary, titles, 350, known)),
+        "summary": cite_before_stop(unlabeled(bound_summary(answer, passages), titles, 350, known)),
         "limitations": cite_before_stop(unlabeled(answer.limitations, titles, 900, known)),
         "sections": [section.model_copy(update={"heading": unlabeled(section.heading, titles, 90),
                                                 "body": cite_before_stop(unlabeled(section.body, titles, 2600, set(section.source_ids)))})
