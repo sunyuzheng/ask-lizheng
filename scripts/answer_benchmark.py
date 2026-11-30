@@ -166,27 +166,41 @@ async def generate(args, token: str, client=None) -> dict:
     if not 1 <= args.repeats <= 10 or not 1 <= args.concurrency <= 8:
         raise ValueError("Use 1-10 repeats and 1-8 concurrent calls")
     impl = evidence.implementation(args.implementation)
-    fixture = evidence.load_fixture(args.fixture, impl.root / "data/context")
+    context_root = getattr(args, "fact_context", None) or impl.root / "data/context"
+    fixture = evidence.load_fixture(args.fixture, context_root)
     cases = evidence.select_cases(fixture, args.split, args.cases)
     if client is not None:
         experiments.require_guarded(client)
     experiment = (experiments.execution(args, [c["id"] for c in cases], args.repeats)
                   if client is None and not getattr(args, "reuse_only", False) else None)
-    index = impl.retrieval.ContextIndex(impl.root / "data/context", require_lock=True)
+    index = impl.retrieval.ContextIndex(context_root, require_lock=True)
     index.load()
     if fixture.get("context_commit") != index.source_revision:
         raise ValueError("Fixture and pinned context commits differ")
-    semantic = index.semantic_index()
-    if not semantic.ready:
-        raise ValueError("Pinned semantic index is not ready")
-    cached, vector_meta = await evidence.vectors(impl, cases, args.vectors_cache)
+    fact_cases = {}
+    if getattr(args, "fact_context", None):
+        for case in cases:
+            started = time.perf_counter()
+            context, history = case.get("context", ""), case.get("history", [])
+            lookup = index.factual_lookup(case["question"], context, history, intent=case["intent"])
+            if (lookup is None or lookup.gap or not lookup.passages
+                    or impl.answers.attribution_clarification(case["question"], context, history)):
+                raise ValueError("Case is outside direct fact generation: " + case["id"])
+            fact_cases[case["id"]] = {"route": "generate", "passages": lookup.passages, "cards": [],
+                                      "result": None, "retrieval_ms": round((time.perf_counter()-started)*1000, 3)}
+        vector_meta = {"retrieval": "pinned-facts", "query_vector_sha256": None}
+    else:
+        semantic = index.semantic_index()
+        if not semantic.ready:
+            raise ValueError("Pinned semantic index is not ready")
+        cached, vector_meta = await evidence.vectors(impl, cases, args.vectors_cache)
     model = args.model or impl.answers.DEFAULT_MODEL
     # Implementations before 2026-11-22 had a backup model; later ones have none.
     backup = getattr(impl.answers, "BACKUP_MODELS", {}).get(model)
     prepared, inputs, metrics = {}, {}, {}
     for case in cases:
         case_id = case["id"]
-        value = evidence.prepare_case(impl, index, semantic, case, cached[case_id])
+        value = fact_cases.get(case_id) or evidence.prepare_case(impl, index, semantic, case, cached[case_id])
         prepared[case_id] = value
         metrics[case_id] = evidence.evidence_metrics(impl, index, case, fixture["refs"], value)
         request = {"question": case["question"], "intent": case["intent"], "context": case.get("context", ""),
@@ -237,7 +251,7 @@ async def generate(args, token: str, client=None) -> dict:
                 elif value["route"] == "generate":
                     passages = value["passages"]
                     kwargs = {}
-                    if impl.selection is not None:
+                    if case_id not in fact_cases and impl.selection is not None:
                         deadline = time.monotonic() + impl.answers.ANSWER_BUDGET_SECONDS
                         if reusable and cached.get("actual_input") and getattr(args, "retry_errors", False):
                             wanted = {s["id"] for s in cached["actual_input"]["sources"]}
@@ -537,6 +551,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="mode", required=True)
     generate_parser = commands.add_parser("generate")
     evidence.add_inputs(generate_parser)
+    generate_parser.add_argument("--fact-context", type=Path, help="Test direct fact generation only from this locked, synced context pack")
     generate_parser.add_argument("--output", type=Path, required=True)
     generate_parser.add_argument("--model")
     generate_parser.add_argument("--repeats", type=int, default=1)
