@@ -87,7 +87,7 @@
     },
     "CC0-1.0": {
       "text": "LICENSES/CC0-1.0.txt",
-      "files": 48
+      "files": 52
     },
     "LicenseRef-Lizheng-Reference-Use-1.0": {
       "text": "LICENSES/LicenseRef-Lizheng-Reference-Use-1.0.md",
@@ -95,11 +95,11 @@
     },
     "LicenseRef-Original-Rights-Retained": {
       "text": "LICENSES/LicenseRef-Original-Rights-Retained.md",
-      "files": 70
+      "files": 73
     },
     "MIT": {
       "text": "LICENSES/MIT.txt",
-      "files": 67
+      "files": 70
     }
   },
   "files": [
@@ -111,8 +111,8 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 6435,
-      "sha256": "4b150d39cacca599be58c95014cded2eb73c8b628a09db29ca746fbc298ded8c",
+      "bytes": 6634,
+      "sha256": "2f5a382da3b1498814236669811c06e66c54ba22176aed140f46bb4e9cef9132",
       "license": "MIT"
     },
     {
@@ -135,20 +135,20 @@
     },
     {
       "path": "INDEX.md",
-      "bytes": 11010,
-      "sha256": "a7125bb1ac740be0952ee7290bc50e4e29d3871a94d19aa6336960b6bd8a7e91",
+      "bytes": 11185,
+      "sha256": "1407d09c6735fd66d0ed6d4bc660d7f14262fadf3b3eba241ec9f12dfec41fa2",
       "license": "CC0-1.0"
     },
     {
       "path": "LICENSE-CONTENT.md",
-      "bytes": 13495,
-      "sha256": "a92682b4939890a79ea4fbe1dff7c40851dd2c09ee9aad522a9aa47bb3100e95",
+      "bytes": 13833,
+      "sha256": "8a1c7c4a8c54e6e4697397593bb3187839a1780cb5b890b8ce0d28dadf6676a3",
       "license": null
     },
     {
       "path": "LICENSE.md",
-      "bytes": 5918,
-      "sha256": "f8b4af006cd4bd182b00036d46742d3a39d1d27c2e463828abfc3e1dca614b27",
+      "bytes": 6256,
+      "sha256": "2489b42be55b5bc11aad46047adfb7308df8cc3545d2bee21f4d1115eee5aecd",
       "license": null
     },
     {
@@ -183,14 +183,14 @@
     },
     {
       "path": "README.md",
-      "bytes": 5263,
-      "sha256": "208d0667d1cb7df8b8aeefa23481adc465d2655b266cc11e315089c9d69a5c63",
+      "bytes": 5369,
+      "sha256": "96177e8b5726f014cd3e7b8a8dac349e3ca9973337ff5878912cd42b598127a9",
       "license": "MIT"
     },
     {
       "path": "REUSE.toml",
-      "bytes": 46709,
-      "sha256": "96dc909193f7ead69af87aaeb5fdb3cae292da4ca93a56fd7dfd224d1982423c",
+      "bytes": 48130,
+      "sha256": "9c972c533c519637fd8466bfd8bc642096941b690178eb97ed12a42672d4caef",
       "license": null
     },
     {
@@ -236,6 +236,12 @@
       "license": "CC0-1.0"
     },
     {
+      "path": "catalog/current-facts.json",
+      "bytes": 13808,
+      "sha256": "e2a197097a7f1be8fa8f67b01054c148ae7078d7542766aa7ad8dee35d5350c4",
+      "license": "LicenseRef-Original-Rights-Retained"
+    },
+    {
       "path": "catalog/english-community.jsonl",
       "bytes": 74169,
       "sha256": "2ff3bb1e49416a9ef0b76ec70c40e4589c464fe3c2c89cd007d7c28e5d7ce89e",
@@ -278,6 +284,12 @@
       "license": "CC0-1.0"
     },
     {
+      "path": "catalog/profile-records.jsonl",
+      "bytes": 1229,
+      "sha256": "7a7360e531bdc70aadb3a8a16e0b688f978142901c1e902c3aca5a1365a04912",
+      "license": "CC0-1.0"
+    },
+    {
       "path": "catalog/videos.jsonl",
       "bytes": 1345971,
       "sha256": "2af735c96ca1052df6d927374d5363dc6620438d647a3657a9a8cd3eb4e945a3",
@@ -314,9 +326,21 @@
       "license": "CC0-1.0"
     },
     {
+      "path": "config/course-fact-owner.json",
+      "bytes": 854,
+      "sha256": "a1c18995e9a5439ac06805cd0a18454d8d7b80dca5fc148e50de95f40c671cfb",
+      "license": "CC0-1.0"
+    },
+    {
       "path": "config/course-pages-policy.json",
       "bytes": 4222,
       "sha256": "516bc48697a9161ea98ebd6dcbfc4988cbdbffa087a66ee5e56ad8ee6c22421a",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "config/current-fact-routes.json",
+      "bytes": 9166,
+      "sha256": "464bd0cdd9c8a2abf1339f0a4bf6445a21d5cc5f12b06fbfcc28cfdca6b12123",
       "license": "CC0-1.0"
     },
     {
@@ -342,6 +366,12 @@
       "bytes": 90468,
       "sha256": "2f81acbf4310966b564c11d61e64920d99f74c01f5409878db882eb9e36703a2",
       "license": "CC0-1.0"
+    },
+    {
+      "path": "config/public-career-snapshot.json",
+      "bytes": 1103,
+      "sha256": "2222faed83440260c9f384ae6e5bc99ce08642b0254481e68ba99862d446c666",
+      "license": "LicenseRef-Original-Rights-Retained"
     },
     {
       "path": "config/public-dialogue-policy.json",
@@ -8264,6 +8294,12 @@
       "license": "CC-BY-4.0"
     },
     {
+      "path": "corpus/profile/yuzheng-career.md",
+      "bytes": 1615,
+      "sha256": "dd26c7b98466ddd053f857566b42d9ed3c424654594daaf9548dff48beb92619",
+      "license": "LicenseRef-Original-Rights-Retained"
+    },
+    {
       "path": "corpus/videos/20200520--9xyCAhtlws.md",
       "bytes": 40117,
       "sha256": "ae88f481b598ce3d2b962f063530ad8d11e5d84e44402ba9138f910f31574448",
@@ -10850,6 +10886,12 @@
       "license": "MIT"
     },
     {
+      "path": "docs/current-facts.md",
+      "bytes": 3692,
+      "sha256": "ba5b8922eb864aed8da138acdff5141b2131f7b3e29d0f255dc8eea07762e5bc",
+      "license": "MIT"
+    },
+    {
       "path": "docs/dialogue-ingestion.md",
       "bytes": 11495,
       "sha256": "755c10d6b777e8d0103ac5a5258dcc22cf4998d5b30bcd56ee2a4313548ca590",
@@ -10907,6 +10949,12 @@
       "path": "index/course-pages.md",
       "bytes": 2054,
       "sha256": "e63380597238cf08753f5e12ec022ac028543d3ff9cc5c319296e395ae7fc49a",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "index/current-facts.md",
+      "bytes": 550,
+      "sha256": "f09dee9e3b1d0948166beacf7dd28ebb977b5054e83787a629f465d3644841fb",
       "license": "CC0-1.0"
     },
     {
@@ -10977,8 +11025,14 @@
     },
     {
       "path": "scripts/build_index.py",
-      "bytes": 41227,
-      "sha256": "31baf0d0a9e4e6a5cf4ff99dfe4f6f7e50d01aee6d1407db85cca49199660a7e",
+      "bytes": 42136,
+      "sha256": "4243f51cf3c2a11d612dffbdcd4a0716259a4b60035c4e7723da2d7c1ce62185",
+      "license": "MIT"
+    },
+    {
+      "path": "scripts/current_facts.py",
+      "bytes": 11033,
+      "sha256": "87f26e12b30b07db0ea08bc0e10d66f683a0f713f269fcfe98a81581f3ca4311",
       "license": "MIT"
     },
     {
@@ -11091,14 +11145,14 @@
     },
     {
       "path": "scripts/rights.py",
-      "bytes": 7343,
-      "sha256": "742942102d2cddbef7ede026dbaa0ce7a80bbf491b711eac6cd7460e1c591cfa",
+      "bytes": 7551,
+      "sha256": "4c608eb227e27a244f7faa295e4dd1cf9efcaa1e9a9bc28ac2e26144cb1ee433",
       "license": "MIT"
     },
     {
       "path": "scripts/search.py",
-      "bytes": 47103,
-      "sha256": "ea690b981d3a33da3432197e219125a8f19734288622a04ba5989c55e9691eee",
+      "bytes": 47134,
+      "sha256": "85720810246a0a3879a5765236d581b89cbc43236beffa2de47dfaa6c2c70439",
       "license": "MIT"
     },
     {
@@ -11115,8 +11169,8 @@
     },
     {
       "path": "scripts/validate_release.py",
-      "bytes": 71383,
-      "sha256": "12e858ff3359998c7136e3f939971d2dcd228c508c101a10b6dd32f19fb5af76",
+      "bytes": 71671,
+      "sha256": "81f9405d78c5dfc683b2d792cd824aeaeb6da5063cd3498a850653b09e7c2e85",
       "license": "MIT"
     },
     {
@@ -11135,6 +11189,12 @@
       "path": "tests/test_course_pages.py",
       "bytes": 5751,
       "sha256": "ad32b46c1b61830c9192eb6ce83fb5c2c3cd8a367fc691a4f9182255a5f59bc2",
+      "license": "MIT"
+    },
+    {
+      "path": "tests/test_current_facts.py",
+      "bytes": 3247,
+      "sha256": "89e47abfcce876bb8f7d9fb01d04e0b1dcac8a40397178cbaf62339339fdec60",
       "license": "MIT"
     },
     {
