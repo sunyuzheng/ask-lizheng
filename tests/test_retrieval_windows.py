@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 
 from server.answers import model_evidence
-from server.retrieval import ContextIndex, is_yuzheng_basis
+from server.retrieval import ContextIndex, is_yuzheng_basis, searchable
 from server.dialogue_evidence import supports_speaker
 from server.semantic import embedding_inputs
 from test_backend import context_pack, source_file
@@ -126,3 +126,14 @@ def test_semantic_only_windows_reach_the_model_without_overriding_dual_channel_e
     assert "独立的结束线索" in excerpt and timecode == "00:12:34" and target.endswith("&t=754s")
     for invalid in (-1, True, segment + 100):
         assert selected({**candidate, "segment": invalid}).source["excerpt"] == legacy.source["excerpt"]
+
+
+def test_a_programme_description_finds_the_programme_without_lifting_its_passages():
+    from types import SimpleNamespace
+
+    def record(**fields):
+        return SimpleNamespace(**{"title": "合成节目", "section": "", "text": "这一段只讲招聘", "source_type": "video-transcript",
+                                  "evidence_role": "primary", "programme_description": "本期还聊了定价", **fields})
+    assert "定价" not in searchable(record())[1]
+    for kind, role in (("video-catalog", "discovery-only"), ("programme-catalog", "metadata-only")):
+        assert "定价" in searchable(record(source_type=kind, evidence_role=role))[1]

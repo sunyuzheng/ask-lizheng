@@ -230,10 +230,17 @@ def store_code() -> str:
 
 
 def searchable(doc) -> tuple[str, str]:
-    """The lowercased body and title a passage is searched by."""
-    return plain_text(doc.text).lower(), (doc.title + " " + doc.section + " " + getattr(doc, "participant_names", "")
-                                         + " " + getattr(doc, "participant_aliases", "") + " " + getattr(doc, "source_context", "")
-                                         + " " + getattr(doc, "programme_description", "")).lower()
+    """The lowercased body and title a passage is searched by.
+
+    A programme's published description says what the whole programme covers, so it is matched on the
+    catalog record that stands for the programme, where it helps find it. A passage of the transcript
+    answers for its own words: as part of every passage's title, a description of some hundred words
+    lifted all of them for any question that shared a word with it, past sources that say more."""
+    title = (doc.title + " " + doc.section + " " + getattr(doc, "participant_names", "")
+             + " " + getattr(doc, "participant_aliases", "") + " " + getattr(doc, "source_context", ""))
+    if is_discovery(doc):
+        title += " " + getattr(doc, "programme_description", "")
+    return plain_text(doc.text).lower(), title.lower()
 
 
 def brief(doc) -> list:
