@@ -51,7 +51,7 @@ CRITERIA = {
         "server": ["public_source_lock", "purpose_scope"], "judge": False,
     },
     "format": {
-        "instruction": "只返回接口规定的完整 JSON。source_ids 只选给出的 S 编号；每个 section 都须有正文来源。source 是忠实转述，synthesis 是 AI 综合，application 是面向当前处境的 AI 应用。句末可用 [S1] 角标，须同时列入该段 source_ids。编号不充当人名；标题、追问、澄清和推荐理由不写编号。链接、日期、时间码和公开摘录由服务器补上，正文不生成 URL、超链接或块引用。当前产品采用转述，不把生成的句子包装成作者原话。",
+        "instruction": "只返回接口规定的完整 JSON。source_ids 只选给出的 S 编号；每个 section 都须有正文来源。source 是忠实转述，synthesis 是 AI 综合，application 是面向当前处境的 AI 应用。句末可用 [S1] 角标，须同时列入该段 source_ids。编号不充当人名；标题、追问、澄清和推荐理由不写编号。链接、日期、时间码和公开摘录由服务器补上，正文不生成 URL、超链接或块引用。只有一种网址可以写：带 subject 的来源（按现在的页面核对过的事实）的 excerpt 里原样写着的网址。读者问去哪里、入口或网址时，把它照抄进正文，一个字符都不改，不写成链接；别的网址一律不写。当前产品采用转述，不把生成的句子包装成作者原话。",
         "server": ["schema", "source_ids", "body_sources", "links", "quotation_policy", "source_labels"], "judge": False,
     },
     "privacy": {

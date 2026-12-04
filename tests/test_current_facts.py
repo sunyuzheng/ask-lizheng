@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from server.answers import checked_addresses
 from server.app import create_app
 from server.retrieval import ContextIndex
 from test_backend import context_pack, events, source_file
@@ -312,6 +313,9 @@ def test_pinned_release_facts_when_present():
             assert ix.factual_lookup(q) is None, q
             first = ix.retrieve(q, intent="understand")[0]
             assert "免费社区（https://" in first.source["excerpt"] and first.evidence["supplement"], q
+            # The address in that line is the one address an answer to these may write.
+            (address,) = checked_addresses([first])
+            assert f"免费社区（{address}）" in first.source["excerpt"], q
 
 
 def test_historical_answer_can_cite_eligible_old_announcement(fact_pack, monkeypatch):

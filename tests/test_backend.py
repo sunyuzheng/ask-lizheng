@@ -143,6 +143,35 @@ def test_answer_owns_no_metadata_and_rejects_unknown_citations(index):
         validate_answer(answer_for(body="他说“这里是模型编造的一整句没有来源支持的直接原话”。"), passages)
 
 
+def test_only_a_checked_facts_own_address_may_be_written(index):
+    """The rule is about where an address comes from; the address here is made up."""
+    from server.answers import checked_addresses, checked_summary
+    passages = index.retrieve("职业选择")
+    address = "https://community.example/join"
+    passages[0].source["excerpt"] = f"想先看看？ · 免费社区：免费进。先逛免费社区（{address}）"
+    # In an ordinary source the same address is refused, as every address was before.
+    assert not checked_addresses(passages)
+    with pytest.raises(ValueError):
+        validate_answer(answer_for(body=f"入口在 {address}。"), passages)
+    assert checked_summary(f"入口在 {address}。", passages) is None
+    # In a checked fact's line it may be written as it stands, whatever follows it in the sentence.
+    passages[0].evidence["fact_subject"] = "免费社区"
+    assert checked_addresses(passages) == {address}
+    for body in [f"入口在 {address}。", f"入口（{address}），免费进。", f"Go to {address}.", address, f"先看 {address}，再看 {address}"]:
+        validate_answer(answer_for(body=body), passages)
+    answer = answer_for(body="免费进。")
+    answer.summary = answer.limitations = f"免费社区的地址是 {address}。"
+    validate_answer(answer, passages)
+    assert checked_summary(answer.summary, passages) == answer.summary
+    # One character more or fewer, another address beside it, or the same one as a link: refused.
+    for body in [f"入口在 {address}/more。", f"入口在 {address}.other.example。", f"入口在 {address}?from=x。",
+                 "入口在 https://community.example/。", "入口在 www.community.example/join。",
+                 f"[先逛免费社区]({address})", f"入口在 {address} 和 https://other.example/x。",
+                 f"入口在 {address.replace('https', 'http')}。", f"入口在 {address.upper()}。"]:
+        with pytest.raises(ValueError):
+            validate_answer(answer_for(body=body), passages)
+
+
 def test_discovery_only_cannot_support_answer(index):
     passages = index.retrieve("粒子物理")
     assert passages and all(passage.discovery for passage in passages)

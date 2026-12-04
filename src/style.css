@@ -2267,6 +2267,14 @@ main {
   margin-top: 10px;
 }
 
+/* An answer may write the address a checked fact carries. An address has no place to break, and on a
+   phone it pushed the page wider than the screen (measured at 320 and 375 px); let it wrap. */
+.summary,
+.answer-section,
+.limits {
+  overflow-wrap: break-word;
+}
+
 .answer-section {
   margin-top: 36px;
   animation: rise 0.4s var(--ease) both;
