@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/sunyuzheng/lizheng-open-context",
   "snapshot_at": "2026-12-02",
-  "release_manifest_sha256": "adac016a76b94f1608a7a9894a30dec3044205fcf870ec2f392774b9b8ad16c0",
+  "release_manifest_sha256": "066c7d612297ba55ae7c8cc4f37587e4bdabcc816d7435c08dbf9b61ef1897c0",
   "files": 1941,
   "counts": {
     "structured_public_dialogues": 493,
@@ -48,5 +48,5 @@
     "LicenseRef-Original-Rights-Retained": 73,
     "MIT": 70
   },
-  "source_commit": "0c1db382232e3fc148ac3a95a399e7c080026cb5"
+  "source_commit": "308a53e8eefbcd8a5f264c069157aac22367ffec"
 }
