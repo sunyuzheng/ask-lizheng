@@ -680,7 +680,10 @@ class ContextIndex:
         support = self.factual_lookup(question, context, history, intent=intent, supplement=True)
         passages = [Passage(p.source, {**p.evidence, "supplement": True}, False)
                     for p in support.passages[:limit]] if support and not support.gap else []
-        pinned_paths = {p.evidence["source_path"] for p in passages}
+        # A line that is only ever placed first does not stand in for its page: the page keeps its own turn
+        # below. 课代表社区的会员多少钱 gets the free community's line first, and the membership page it comes
+        # from is also where the price is; with the page left out, that passage was lost (measured 2026-12-04).
+        pinned_paths = {p.evidence["source_path"] for p in passages if not p.evidence.get("fact_placed_only")}
         for score, index in ranked:
             if len(passages) >= limit:
                 break

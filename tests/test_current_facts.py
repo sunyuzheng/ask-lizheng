@@ -148,6 +148,18 @@ def test_a_fact_placed_first_says_which_name_was_asked_and_that_it_is_the_presen
         assert not any("核对过的说明" in note or "指的就是" in note for note in model_evidence(p)["attribution"]["notes"])
 
 
+def test_a_line_that_is_only_placed_first_does_not_take_its_pages_turn(fact_pack):
+    line = entry_pack(fact_pack, "entry")
+    ix = lookup_index(fact_pack)
+    # The question names the community and asks about the membership; what the page says about the membership
+    # is in the same page as the line. The line goes first and the page is still read for the question.
+    found = ix.retrieve("课代表社区的会员能学什么，怎么加入", intent="understand")
+    assert found[0].source["excerpt"] == line and found[0].evidence["supplement"]
+    own = [p for p in found[1:] if p.source["url"] == FAQ]
+    assert len(own) == 1 and not own[0].evidence.get("supplement") and "会员期内" in own[0].source["excerpt"]
+    assert len({p.source["id"] for p in found}) == len(found)
+
+
 def test_application_augments_only_from_the_exact_source(fact_pack):
     from server.current_facts import constrained
     ix = lookup_index(fact_pack)

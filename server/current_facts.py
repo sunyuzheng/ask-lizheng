@@ -200,7 +200,8 @@ class FactCatalog:
                 # answer placed beside other material has to be told that they mean the same thing.
                 asked = next((qualifier_text[a:b] for a, b, subject in qualifier_names if subject == f.subject), "")
                 named = {} if not asked or asked == normalize(f.subject) else {"fact_asked_as": asked}
-                passages.append(Passage({**f.passage.source, "id": sid}, {**f.passage.evidence, "id": sid, **named}, False))
+                placed = {"fact_placed_only": True} if f.facet in PINNED_ONLY else {}
+                passages.append(Passage({**f.passage.source, "id": sid}, {**f.passage.evidence, "id": sid, **named, **placed}, False))
         # Eight is the archive citation budget. Ambiguous or incomplete evidence
         # can be shown as original sources, but cannot produce a complete answer.
         gap = omitted or missing_subject or not represented or any(not f.passage for f in matches) or len(passages) > 8
