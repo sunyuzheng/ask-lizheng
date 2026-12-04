@@ -274,8 +274,8 @@
     },
     {
       "path": "catalog/guests.json",
-      "bytes": 663917,
-      "sha256": "6c3c03dcbf967c6cc2e9023009c2c6304e714eb8b59c154564519093717ab6f7",
+      "bytes": 1083079,
+      "sha256": "923a41a1486b00b210efc1514a103db75cdddd5cf7ed03222ae93025a228b951",
       "license": "CC0-1.0"
     },
     {
@@ -11332,8 +11332,8 @@
     },
     {
       "path": "docs/source-model.md",
-      "bytes": 8186,
-      "sha256": "8852af0bf13dbfaa461b22b4f5b599fcb3ee3308453bf4dca964327abfb1a6d9",
+      "bytes": 8796,
+      "sha256": "d55e49fef3c7ffee597e0dc3faf5d7d55a7a4c369d171acd109078409c378241",
       "license": "MIT"
     },
     {
