@@ -196,7 +196,11 @@ class FactCatalog:
                         continue
                     quoted_by_path[path] = used
                 sid = f"S{len(passages) + 1}"
-                passages.append(Passage({**f.passage.source, "id": sid}, {**f.passage.evidence, "id": sid}, False))
+                # The words the question used for this subject, when they are not its own name: an
+                # answer placed beside other material has to be told that they mean the same thing.
+                asked = next((qualifier_text[a:b] for a, b, subject in qualifier_names if subject == f.subject), "")
+                named = {} if not asked or asked == normalize(f.subject) else {"fact_asked_as": asked}
+                passages.append(Passage({**f.passage.source, "id": sid}, {**f.passage.evidence, "id": sid, **named}, False))
         # Eight is the archive citation budget. Ambiguous or incomplete evidence
         # can be shown as original sources, but cannot produce a complete answer.
         gap = omitted or missing_subject or not represented or any(not f.passage for f in matches) or len(passages) > 8

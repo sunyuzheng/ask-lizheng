@@ -141,11 +141,28 @@ def evidence_annotation(passage) -> dict:
     return {"basis": basis, "notes": notes, "source_family": e.get("source_family", "")}
 
 
+def placed_fact_notes(evidence) -> list[str]:
+    """What a checked fact placed first in an ordinary answer needs said beside it (2026-12-04: of nine
+    answers that had the line on where to join, six said the material had no 「课代表社区」, and four
+    retold an older post's 限时开放注册 as an open question). The line names its subject by its own
+    name, and older passages state what was true when they were written; neither can be read off the
+    excerpt. A lookup answered from the facts alone needs neither."""
+    if "fact_subject" not in evidence or not evidence.get("supplement"):
+        return []
+    notes = []
+    if evidence.get("fact_asked_as"):
+        notes.append(f"提问里的「{evidence['fact_asked_as']}」指的就是「{evidence['fact_subject']}」。")
+    if evidence.get("fact_scope") == "current":
+        notes.append("这一条是按现在核对过的说明。别的来源里与它不同的说法，说的是当时的情况。")
+    return notes
+
+
 def model_evidence(passage) -> dict:
     attribution = evidence_annotation(passage)
     note = passage.source.get("attribution_note", "")
     if note and note not in attribution["notes"]:
         attribution["notes"].append(note)
+    attribution["notes"].extend(placed_fact_notes(passage.evidence))
     return {"id": passage.source["id"], "title": passage.source["title"],
             "author": passage.source.get("author", "未标明"),
             "source_type": passage.source.get("source_type", "未标明"),

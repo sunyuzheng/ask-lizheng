@@ -123,6 +123,31 @@ def test_where_to_join_the_free_community_is_its_own_kind_of_fact(fact_pack):
     assert lookup_index(fact_pack).factual_lookup("怎么加入单独 Stay").gap
 
 
+def test_a_fact_placed_first_says_which_name_was_asked_and_that_it_is_the_present(fact_pack):
+    from server.answer_contract import model_evidence
+    line = entry_pack(fact_pack, "entry")
+    ix = lookup_index(fact_pack)
+    said_now = "这一条是按现在核对过的说明。别的来源里与它不同的说法，说的是当时的情况。"
+    # Asked by a nickname: the model is told the nickname is this subject, and that the line is the present.
+    first = model_evidence(ix.retrieve("怎么加入课代表社区", intent="understand")[0])
+    assert first["excerpt"] == line and first["subject"] == "免费社区"
+    assert first["attribution"]["notes"][-2:] == ["提问里的「课代表社区」指的就是「免费社区」。", said_now]
+    # Asked by its own name: nothing to translate.
+    own = model_evidence(ix.retrieve("怎么加入免费社区", intent="understand")[0])
+    assert own["excerpt"] == line and own["attribution"]["notes"][-1] == said_now
+    assert not any("指的就是" in note for note in own["attribution"]["notes"])
+    # A record of the past placed first is not called the present.
+    record = model_evidence(ix.retrieve("立正的工作经历里 Statsig 那段，对我转行有什么启发？", context="我是数据分析师", intent="apply")[0])
+    assert record["subject"] == "立正" and said_now not in record["attribution"]["notes"]
+    # A lookup answered from the facts alone carries neither note: its lines are shown as they are.
+    alone = ix.factual_lookup("AI Builders 需要多久")
+    assert alone and not any("核对过的说明" in note or "指的就是" in note
+                             for p in alone.passages for note in model_evidence(p)["attribution"]["notes"])
+    # Passages that are not facts are untouched.
+    for p in ix.retrieve("怎么加入课代表社区", intent="understand")[1:]:
+        assert not any("核对过的说明" in note or "指的就是" in note for note in model_evidence(p)["attribution"]["notes"])
+
+
 def test_application_augments_only_from_the_exact_source(fact_pack):
     from server.current_facts import constrained
     ix = lookup_index(fact_pack)
