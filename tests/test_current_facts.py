@@ -127,11 +127,12 @@ def test_a_fact_placed_first_says_which_name_was_asked_and_that_it_is_the_presen
     from server.answer_contract import model_evidence
     line = entry_pack(fact_pack, "entry")
     ix = lookup_index(fact_pack)
-    said_now = "这一条是按现在核对过的说明。别的来源里与它不同的说法，说的是当时的情况。"
+    whose = "阅读标注（不是这一页上的话）："
+    said_now = whose + "这一条按现在核对过，问现在的情况按它回答。别的来源讲的是各自发表时的情况，只当作当时的事来讲，不和这一条合起来当成现在的办法。"
     # Asked by a nickname: the model is told the nickname is this subject, and that the line is the present.
     first = model_evidence(ix.retrieve("怎么加入课代表社区", intent="understand")[0])
     assert first["excerpt"] == line and first["subject"] == "免费社区"
-    assert first["attribution"]["notes"][-2:] == ["提问里的「课代表社区」指的就是「免费社区」。", said_now]
+    assert first["attribution"]["notes"][-2:] == [whose + "提问里的「课代表社区」指的就是「免费社区」。", said_now]
     # Asked by its own name: nothing to translate.
     own = model_evidence(ix.retrieve("怎么加入免费社区", intent="understand")[0])
     assert own["excerpt"] == line and own["attribution"]["notes"][-1] == said_now
@@ -141,11 +142,11 @@ def test_a_fact_placed_first_says_which_name_was_asked_and_that_it_is_the_presen
     assert record["subject"] == "立正" and said_now not in record["attribution"]["notes"]
     # A lookup answered from the facts alone carries neither note: its lines are shown as they are.
     alone = ix.factual_lookup("AI Builders 需要多久")
-    assert alone and not any("核对过的说明" in note or "指的就是" in note
+    assert alone and not any("按现在核对过" in note or "指的就是" in note
                              for p in alone.passages for note in model_evidence(p)["attribution"]["notes"])
     # Passages that are not facts are untouched.
     for p in ix.retrieve("怎么加入课代表社区", intent="understand")[1:]:
-        assert not any("核对过的说明" in note or "指的就是" in note for note in model_evidence(p)["attribution"]["notes"])
+        assert not any("按现在核对过" in note or "指的就是" in note for note in model_evidence(p)["attribution"]["notes"])
 
 
 def test_a_line_that_is_only_placed_first_does_not_take_its_pages_turn(fact_pack):

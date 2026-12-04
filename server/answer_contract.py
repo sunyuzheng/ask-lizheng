@@ -142,18 +142,24 @@ def evidence_annotation(passage) -> dict:
 
 
 def placed_fact_notes(evidence) -> list[str]:
-    """What a checked fact placed first in an ordinary answer needs said beside it (2026-12-04: of nine
-    answers that had the line on where to join, six said the material had no 「课代表社区」, and four
-    retold an older post's 限时开放注册 as an open question). The line names its subject by its own
-    name, and older passages state what was true when they were written; neither can be read off the
-    excerpt. A lookup answered from the facts alone needs neither."""
+    """What a checked fact placed first in an ordinary answer needs said beside it. The line names its
+    subject by its own name, and older passages state what was true when they were written; neither can
+    be read off the excerpt. A lookup answered from the facts alone needs neither.
+
+    Measured on real answers, 2026-12-04. Without the notes, six of nine answers that had the line on
+    where to join said the material had no 「课代表社区」, and four retold an older post's 限时开放注册 as
+    an open question. With notes that did not say whose words they were, four of ten answers reported
+    them as what the page states, and one joined an older interview's 回帖 to the line as today's way
+    in: an older passage that adds to the line is not the present either, not only one that contradicts it."""
     if "fact_subject" not in evidence or not evidence.get("supplement"):
         return []
+    whose = "阅读标注（不是这一页上的话）："
     notes = []
     if evidence.get("fact_asked_as"):
-        notes.append(f"提问里的「{evidence['fact_asked_as']}」指的就是「{evidence['fact_subject']}」。")
+        notes.append(f"{whose}提问里的「{evidence['fact_asked_as']}」指的就是「{evidence['fact_subject']}」。")
     if evidence.get("fact_scope") == "current":
-        notes.append("这一条是按现在核对过的说明。别的来源里与它不同的说法，说的是当时的情况。")
+        notes.append(f"{whose}这一条按现在核对过，问现在的情况按它回答。别的来源讲的是各自发表时的情况，"
+                     "只当作当时的事来讲，不和这一条合起来当成现在的办法。")
     return notes
 
 
