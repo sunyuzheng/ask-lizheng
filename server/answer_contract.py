@@ -150,15 +150,17 @@ def placed_fact_notes(evidence) -> list[str]:
     where to join said the material had no 「课代表社区」, and four retold an older post's 限时开放注册 as
     an open question. With notes that did not say whose words they were, four of ten answers reported
     them as what the page states, and one joined an older interview's 回帖 to the line as today's way
-    in: an older passage that adds to the line is not the present either, not only one that contradicts it."""
+    in: an older passage that adds to the line is not the present either, not only one that contradicts it.
+    Headed 阅读标注, the system prompt's own word for these notes, one of four answers cited the note by
+    that name to the reader. So each note is addressed to the writer and says it is not to be mentioned."""
     if "fact_subject" not in evidence or not evidence.get("supplement"):
         return []
-    whose = "阅读标注（不是这一页上的话）："
+    whose = "给写回答的人（不是这一页上的话；照着做，回答里不引用、不提到这句话）："
     notes = []
     if evidence.get("fact_asked_as"):
-        notes.append(f"{whose}提问里的「{evidence['fact_asked_as']}」指的就是「{evidence['fact_subject']}」。")
+        notes.append(f"{whose}提问里的「{evidence['fact_asked_as']}」就是「{evidence['fact_subject']}」，叫法不同，是同一个。回答里直接用。")
     if evidence.get("fact_scope") == "current":
-        notes.append(f"{whose}这一条按现在核对过，问现在的情况按它回答。别的来源讲的是各自发表时的情况，"
+        notes.append(f"{whose}这一条按现在的页面核对过，讲的是现在；问现在的情况按它回答。别的来源讲的是各自发表时的情况，"
                      "只当作当时的事来讲，不和这一条合起来当成现在的办法。")
     return notes
 
