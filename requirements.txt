@@ -2,3 +2,7 @@ fastapi==0.142.2
 httpx==0.28.1
 uvicorn==0.54.0
 pydantic==2.13.5
+# fastapi asks for opentelemetry-api>=1.44.0 with no upper bound. 1.46.0 (2026-12-04) made the arguments of
+# _logs.get_logger keyword-only; fastapi 0.142.2 passes them by position, so requests raise TypeError and
+# 107 of this project's tests fail. Held at the version the last passing update installed.
+opentelemetry-api==1.45.3
