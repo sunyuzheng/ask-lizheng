@@ -86,6 +86,43 @@ def test_subject_time_and_identity(fact_pack):
     assert lookup_sources(ix, "那现在权限呢", history=[{"question": "我以前买过 Agentic AI"}]) == [SOURCES[5][-1]]
 
 
+def entry_pack(pack, facet):
+    line = "想先认识这里的人和内容？先逛免费社区（https://example.org/community）"
+    md = pack / "corpus/course-pages/facts.md"
+    if line not in md.read_text():
+        md.write_text(md.read_text() + "\n\n" + line + "\n")
+    catalog = pack / "catalog/current-facts.json"
+    rows = json.loads(catalog.read_text())
+    rows["facts"] = [r for r in rows["facts"] if r["id"] != "entry"] + [{
+        "id": "entry", "subject": "免费社区", "aliases": ["课代表社区", "超线性学院社区"], "facet": facet, "scope": "current",
+        "match_terms": ["怎么加入", "怎么注册"], "value": line,
+        "source": {"path": "corpus/course-pages/facts.md", "url": FAQ, "quote": line}}]
+    catalog.write_text(json.dumps(rows, ensure_ascii=False))
+    return line
+
+
+def test_where_to_join_the_free_community_is_its_own_kind_of_fact(fact_pack):
+    line = entry_pack(fact_pack, "entry")
+    ix = lookup_index(fact_pack)
+    # The line is never the whole answer: it is placed first in ordinary retrieval and the answer is written from
+    # everything found, so a question about the membership inside the community is not sent to the free door.
+    for q in ["怎么加入课代表社区", "课代表社区怎么注册", "超线性学院社区怎么注册", "课代表社区的会员怎么加入"]:
+        assert ix.factual_lookup(q) is None, q
+        pinned = ix.factual_lookup(q, supplement=True)
+        assert pinned and not pinned.gap and [p.source["excerpt"] for p in pinned.passages] == [line], q
+        first = ix.retrieve(q, intent="understand")[0]
+        assert first.source["excerpt"] == line and first.evidence["supplement"], q
+    # How to join a product is not this fact, and not a fact reported as missing: it keeps ordinary retrieval.
+    # The academy's bare name is the course plan's name here, so 怎么加入超线性学院 is one of these.
+    for q in ["怎么加入单独 Stay", "怎么加入完整计划", "Academy怎么注册", "Agentic AI怎么加入", "怎么加入超线性学院"]:
+        assert ix.factual_lookup(q) is None, q
+    assert lookup_sources(ix, "课代表社区值得加入吗") is None
+    assert lookup_sources(ix, "超线性学院的终身权益") == [SOURCES[3][-1]]
+    # The same line filed under a kind the products already have turns their questions into gaps.
+    entry_pack(fact_pack, "access")
+    assert lookup_index(fact_pack).factual_lookup("怎么加入单独 Stay").gap
+
+
 def test_application_augments_only_from_the_exact_source(fact_pack):
     from server.current_facts import constrained
     ix = lookup_index(fact_pack)
@@ -227,6 +264,16 @@ def test_pinned_release_facts_when_present():
     assert ix.factual_lookup("AI Builders 和绘画课总共要多久").gap
     assert ix.factual_lookup("8月旧版 Academy 的课程与权益") is None
     assert ix.factual_lookup("我的工作经历里是否有 Statsig") is None
+    # Asking how to join a product is ordinary retrieval, whether or not the release carries the free community's
+    # address. With that address filed as an access fact, each of these was answered 当前一手资料不足 (2026-12-04).
+    for q in ["怎么加入 Stay Superlinear", "怎么加入 AI Builders 2027", "怎么注册 AI Builders 2027", "Agentic AI 怎么加入",
+              "免费社区和会员有什么区别"]:
+        assert ix.factual_lookup(q) is None, q
+    if any(f.facet == "entry" for f in ix.fact_catalog.facts):
+        for q in ["怎么加入课代表社区", "课代表社区怎么注册", "课代表社区的会员怎么加入"]:
+            assert ix.factual_lookup(q) is None, q
+            first = ix.retrieve(q, intent="understand")[0]
+            assert "免费社区（https://" in first.source["excerpt"] and first.evidence["supplement"], q
 
 
 def test_historical_answer_can_cite_eligible_old_announcement(fact_pack, monkeypatch):

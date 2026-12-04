@@ -12,7 +12,16 @@ from .query_context import uses_previous_question
 from .retrieval import OPEN_LICENSES, Passage, is_yuzheng_basis, plain_text
 
 
-FACETS = {"duration", "curriculum", "access", "path", "career", "education", "affiliation"}
+# "entry" is where to go to get into something: the free community's address. It is a kind of its own because a
+# question is matched to a subject's facts by kind. Filed under "access", it made "怎么加入 Stay Superlinear" a
+# question the catalogue should answer about Stay's access and could not, and the reader was told the first-party
+# material was insufficient (measured 2026-12-04).
+FACETS = {"duration", "curriculum", "access", "path", "career", "education", "affiliation", "entry"}
+# An entry line is never the whole answer. People call the courses and the membership by the community's name, so
+# 课代表社区的会员怎么加入 names the free community and asks about something inside it; answered with the entry line
+# alone it sent the reader to the wrong door. Such a fact is only placed first in ordinary retrieval, where the
+# answer is written from everything found.
+PINNED_ONLY = {"entry"}
 PROFILE = {"career", "education", "affiliation"}
 HISTORICAL = re.compile(r"旧版|老版|当时|那时|那时候|以前的|过去的|历史|曾经的|当年|原来.{0,4}版|公告|更新里|(?:20\d\d年|\d{1,2}月).{0,8}(?:版|课程|课表|会员|方案)|previous edition|old version", re.I)
 LEGACY = re.compile(r"已购|买过|原有权限|老学员|老用户|已有权限|购买过|以前买的|之前买的|grandfathered", re.I)
@@ -119,7 +128,8 @@ class FactCatalog:
         text = normalize(question)
         if not supplement and (intent == "apply" or context.strip() or OPEN_QUESTION.search(text)):
             return None
-        recognized = [f for f in self.facts if any(next(occurrences(text, term), None) for term in f.terms)]
+        recognized = [f for f in self.facts if (supplement or f.facet not in PINNED_ONLY)
+                      and any(next(occurrences(text, term), None) for term in f.terms)]
         if not recognized:
             return None
         names = self.names_in(text)
