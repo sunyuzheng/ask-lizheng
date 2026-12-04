@@ -99,8 +99,7 @@ def checked_summary(value, passages: list[Passage]) -> str | None:
     validate_text); anything else stays hidden until the final answer."""
     try:
         summary = ModelAnswer(status="answered", summary=value, sections=[], followups=[], clarifying_questions=[]).summary
-        validate_text(summary, {passage.source["id"] for passage in passages}, {passage.source["title"].strip() for passage in passages},
-                      checked_addresses(passages))
+        validate_text(summary, {passage.source["id"] for passage in passages}, {passage.source["title"].strip() for passage in passages})
     except (ValueError, TypeError):
         return None
     return summary
@@ -419,32 +418,11 @@ def normalize_source_bindings(answer: ModelAnswer, passages: list[Passage]) -> N
             section.source_ids = combined
 
 
-# An address as a checked fact's own line carries it. It ends on a character an address ends on, so the
-# full stop or bracket after it in a sentence is not taken for part of it.
-ADDRESS = re.compile(r"https://[A-Za-z0-9./_~%#?=&+@:-]*[A-Za-z0-9/_~%#=&+@-]")
-
-
-def checked_addresses(passages: list[Passage]) -> frozenset[str]:
-    """The addresses an answer may write: those a checked fact among its sources carries in its own line.
-
-    Where to go is the one thing a reader cannot be given in other words. Until 2026-12-04 no text of an
-    answer could carry an address, and the answer to 课代表社区的网址是什么 said the address was not given
-    while it sat in the first source's excerpt. A checked fact's line is bound to the current page word for
-    word when the release is loaded, so its address is the page's own; an address in any other source, or
-    one the model composed, stays refused."""
-    return frozenset(found for passage in passages if "fact_subject" in passage.evidence
-                     for found in ADDRESS.findall(passage.source.get("excerpt") or ""))
-
-
-def validate_text(text: str, known, titles: set[str], addresses: frozenset[str] = frozenset()) -> None:
+def validate_text(text: str, known, titles: set[str]) -> None:
     """What no text of an answer may carry, final or still being written: a link or block quote,
-    a generated sentence presented as someone's own words, a source number that was not provided.
-    An address in `addresses` may stand as it is written there; one character more or fewer, or the
-    same address wrapped as a link, is refused like any other."""
-    plain = ADDRESS.sub(lambda found: "" if found.group(0) in addresses else found.group(0), text) if addresses else text
-    if re.search(r"https?://|www\.|\]\s*\(|^\s*>", plain, flags=re.I | re.M):
-        raise InvalidAnswer("正文不能生成 URL、超链接或块引用；使用来源编号并转述内容。"
-                            "只有带 subject 的来源的 excerpt 里原样写着的网址可以照抄，一个字符都不改。")
+    a generated sentence presented as someone's own words, a source number that was not provided."""
+    if re.search(r"https?://|www\.|\]\s*\(|^\s*>", text, flags=re.I | re.M):
+        raise InvalidAnswer("正文不能生成 URL、超链接或块引用；使用来源编号并转述内容。")
     # Quoting a title or marking a concept is ordinary punctuation. Reject
     # claimed verbatim speech, rather than every long pair of quote marks.
     for quoted in re.finditer(r'["“「]([^"”」\n]{18,})["”」]', text):
@@ -458,11 +436,10 @@ def validate_text(text: str, known, titles: set[str], addresses: frozenset[str] 
 def validate_answer(answer: ModelAnswer, passages: list[Passage]) -> None:
     by_id = {passage.source["id"]: passage for passage in passages}
     titles = {passage.source["title"].strip() for passage in passages}
-    addresses = checked_addresses(passages)
     for text in [answer.summary, answer.limitations, *answer.followups, *answer.clarifying_questions,
                  *(item.reason for item in answer.source_reasons),
                  *(section.heading + "\n" + section.body for section in answer.sections)]:
-        validate_text(text, by_id, titles, addresses)
+        validate_text(text, by_id, titles)
     if any(item.source_id not in by_id for item in answer.source_reasons):
         raise InvalidAnswer("来源推荐理由引用了不存在的编号；只能使用提供的 S 编号。")
     for section in answer.sections:
