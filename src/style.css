@@ -2267,6 +2267,14 @@ main {
   margin-top: 10px;
 }
 
+/* A string with no place to break, an address above all, pushed the page wider than a phone's screen
+   (a summary carrying one measured 421 px at 320 and at 375 px). Let it wrap inside the word. */
+.summary,
+.answer-section,
+.limits {
+  overflow-wrap: break-word;
+}
+
 .answer-section {
   margin-top: 36px;
   animation: rise 0.4s var(--ease) both;
