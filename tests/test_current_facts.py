@@ -87,7 +87,7 @@ def test_subject_time_and_identity(fact_pack):
     assert lookup_sources(ix, "那现在权限呢", history=[{"question": "我以前买过 Agentic AI"}]) == [SOURCES[5][-1]]
 
 
-def entry_pack(pack, facet):
+def entry_pack(pack, facet, standalone=()):
     line = "想先认识这里的人和内容？先逛免费社区（https://example.org/community）"
     md = pack / "corpus/course-pages/facts.md"
     if line not in md.read_text():
@@ -96,8 +96,9 @@ def entry_pack(pack, facet):
     rows = json.loads(catalog.read_text())
     rows["facts"] = [r for r in rows["facts"] if r["id"] != "entry"] + [{
         "id": "entry", "subject": "免费社区", "aliases": ["课代表社区", "超线性学院社区"], "facet": facet, "scope": "current",
-        "match_terms": ["怎么加入", "怎么注册"], "value": line,
-        "source": {"path": "corpus/course-pages/facts.md", "url": FAQ, "quote": line}}]
+        "match_terms": ["怎么加入", "怎么注册", "要钱"], "value": line,
+        "source": {"path": "corpus/course-pages/facts.md", "url": FAQ, "quote": line},
+        **({"standalone_names": list(standalone)} if standalone else {})}]
     catalog.write_text(json.dumps(rows, ensure_ascii=False))
     return line
 
@@ -122,6 +123,27 @@ def test_where_to_join_the_free_community_is_its_own_kind_of_fact(fact_pack):
     # The same line filed under a kind the products already have turns their questions into gaps.
     entry_pack(fact_pack, "access")
     assert lookup_index(fact_pack).factual_lookup("怎么加入单独 Stay").gap
+
+
+def test_a_word_that_names_the_community_only_where_it_stands_alone(fact_pack):
+    """On this site 社区 said with no owner is his community; with something claiming it, it is not (2026-12-05)."""
+    from server.answer_contract import model_evidence
+    line = entry_pack(fact_pack, "entry")
+    assert lookup_index(fact_pack).factual_lookup("加入社区要钱吗", supplement=True) is None
+    entry_pack(fact_pack, "entry", standalone=["社区", "社群"])
+    ix = lookup_index(fact_pack)
+    for q in ["加入社区要钱吗", "社区怎么加入", "社区要钱吗？", "怎么加入社区", "我想加入社区，要钱吗", "社区入口怎么注册", "加入社群要钱吗"]:
+        pinned = ix.factual_lookup(q, supplement=True)
+        assert pinned and not pinned.gap and [p.source["excerpt"] for p in pinned.passages] == [line], q
+    first = model_evidence(ix.retrieve("加入社区要钱吗", intent="understand")[0])
+    assert first["excerpt"] == line and any("提问里的「社区」就是「免费社区」" in note for note in first["attribution"]["notes"])
+    # Someone else's, a kind of community, a platform's, or the first half of another word.
+    for q in ["怎么加入付费社区", "开源社区怎么加入", "我的社区怎么加入", "怎么加入一个技术社区", "做社区要钱吗", "Reddit 社区怎么加入",
+              "如何加入 Example Hub 社区", "社区运营要钱吗", "社区团购怎么加入", "知识星球社群要钱吗"]:
+        assert ix.factual_lookup(q, supplement=True) is None, q
+    # The listed names still win, and a question about something inside it keeps the ordinary path.
+    assert [p.source["excerpt"] for p in ix.factual_lookup("怎么加入课代表社区", supplement=True).passages] == [line]
+    assert ix.factual_lookup("加入社区要钱吗") is None
 
 
 def test_a_fact_placed_first_says_which_name_was_asked_and_that_it_is_the_present(fact_pack):

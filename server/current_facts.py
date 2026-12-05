@@ -29,6 +29,13 @@ PRESENT = re.compile(r"现在|目前|当前|如今|还在|仍在|现任|currentl
 FOLLOWUP = re.compile(r"^(?:多久|多长|多少|几节|几门|还含|包含什么|学什么|需要多长|要多久)")
 # Applications and comparisons require reasoning beyond a catalogue sentence.
 OPEN_QUESTION = re.compile(r"为什么|为何|觉得|认为|看法|观点|评价|启发|认同|值得|怎么看|怎么安排|如何安排|帮我|适合我|给我建议|怎么设计|如何设计")
+# A word that names a subject only where it stands alone. On this site 社区 said with no owner is his community:
+# 加入社区要钱吗 got no entry line, while 开源社区, 我的社区, 付费社区, Reddit 社区 and 社区运营 are someone else's or
+# another word. Alone means: it opens the question or follows punctuation or a joining verb, no Latin name stands in
+# front of it, and what follows it does not continue the noun (measured 2026-12-05).
+STANDS_AFTER_LATIN = re.compile(r"[a-z0-9]\s*$")
+STANDS_BEFORE = re.compile(r"(?:^|[\s，,。.？?！!：:；;、（(「“\"'])$|(?:加入|进入|进|注册|去|到|在|上|回到)$")
+STANDS_AS_HEAD = re.compile(r"$|[\s，,。.？?！!：:；;、）)」”\"'的里在是有要还现怎如能可需吗呢吧啊么收多入网免门限开注进到上]")
 
 
 def normalize(value):
@@ -51,6 +58,7 @@ class Fact:
     terms: tuple
     scope: str
     passage: Passage | None
+    standalone: tuple = ()
 
 
 @dataclass
@@ -79,12 +87,15 @@ class FactCatalog:
             for k in ("aliases", "match_terms"):
                 if not isinstance(row.get(k), list) or not all(isinstance(s, str) and s.strip() for s in row[k]):
                     raise ValueError("Invalid fact lookup terms")
+            standalone = row.get("standalone_names", [])
+            if not isinstance(standalone, list) or not all(isinstance(s, str) and s.strip() for s in standalone):
+                raise ValueError("Invalid fact lookup terms")
             if row["id"] in seen or row["facet"] not in FACETS or row["scope"] not in {"current", "record", "legacy"}:
                 raise ValueError("Invalid current fact identity or scope")
             seen.add(row["id"])
             passage = cls.bind(index, row)
             facts.append(Fact(row["subject"], tuple([row["subject"], *row["aliases"]]),
-                              row["facet"], tuple(row["match_terms"]), row["scope"], passage))
+                              row["facet"], tuple(row["match_terms"]), row["scope"], passage, tuple(standalone)))
         return cls(facts)
 
     @staticmethod
@@ -117,6 +128,10 @@ class FactCatalog:
         # A product's full name can contain another product's whole name.
         matches = {(m.start(), m.end(), f.subject) for f in self.facts for alias in f.aliases
                    for m in occurrences(text, alias)}
+        matches |= {(m.start(), m.end(), f.subject) for f in self.facts for word in f.standalone
+                    for m in occurrences(text, word)
+                    if not STANDS_AFTER_LATIN.search(text[:m.start()]) and STANDS_BEFORE.search(text[:m.start()])
+                    and STANDS_AS_HEAD.match(text, m.end())}
         return sorted((a, b, name) for a, b, name in matches
                       if not any(left <= a and b <= right and (a, b) != (left, right)
                                  for left, right, _ in matches))
