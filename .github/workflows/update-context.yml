@@ -5,7 +5,8 @@ name: Update context
 # credentials while the index is planned. A failed run emails the owner.
 on:
   schedule:
-    - cron: '17,47 * * * *'
+    # Open Context dispatches immediately on push. This only catches missed events.
+    - cron: '17 */3 * * *'
   workflow_dispatch:
     inputs:
       deploy:
@@ -30,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 1
           filter: blob:none
           sparse-checkout: scripts
@@ -46,7 +48,7 @@ jobs:
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-context.yml/enable"
   update:
     needs: check
-    if: needs.check.outputs.action != 'current'
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.action != 'current'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Holds AI_BUILDER_TOKEN, readable only by runs on main.
@@ -56,12 +58,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt pytest 'fakeredis[lua]'
-      - env:
+      - id: update
+        env:
+          AI_BUILDER_TOKEN: ${{ secrets.AI_BUILDER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.deploy == true && '--deploy' || '' }}
+        run: |
+          rc=0
+          python scripts/update_context.py run $FORCE || rc=$?
+          if [[ "$rc" == 75 ]]; then
+            echo 'refresh=true' >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+      # Retry only the preflight race. Never repeat a failed build or deployment.
+      - if: steps.update.outputs.refresh == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 1
+      - if: steps.update.outputs.refresh == 'true'
+        run: pip install -r requirements.txt pytest 'fakeredis[lua]'
+      - if: steps.update.outputs.refresh == 'true'
+        env:
           AI_BUILDER_TOKEN: ${{ secrets.AI_BUILDER_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.deploy == true && '--deploy' || '' }}

@@ -32,7 +32,7 @@ python3 -m venv .venv
 
 服务不把这些资料放在内存里（2026-10-15起）：构建镜像时 `python -m server.build_store` 把它们建成本地数据库文件 `data/store/ask.sqlite`（不进 Git），里面是每段正文和「每个词出现在哪些段落」的索引；回答时查索引找候选，只读出用到的段落。本地第一次加载真实资料时会自动建一份（约半分钟），资料、语义索引或建索引的代码一变就重建。
 
-Open Context 推到 main 就会自动上线（2026-10-04 起，立正的决定：推 main 就是批准它的内容进入问问立正）。`.github/workflows/update-context.yml` 每半小时比较一次，有新版本就运行 `scripts/update_context.py`：先跑 Open Context 自己的 release validation 和测试，再同步副本、重建语义索引、跑本仓库测试，只把 `data/` 提交到 main，用 `config/builder-deploy.json` 的线上设置部署 Builder，等线上 `/api/meta` 的 `context_release` 变成新版本、语义索引就绪，再把 `context-live` 标签移到这个提交。任何一步失败就停下，这次运行失败，GitHub 发邮件给立正；部署没完成的，下一轮会再部署。想马上更新就运行 `gh workflow run update-context.yml -R sunyuzheng/ask-lizheng`。部署令牌存在仓库的 `builder` 环境里（只有 main 上的运行能读），换令牌时要一起换。
+Open Context 推到 main 就会自动上线（2026-10-04 起，立正的决定：推 main 就是批准它的内容进入问问立正）。`.github/workflows/update-context.yml` 在上游推送时立即比较，另每三小时补查一次，有新版本就运行 `scripts/update_context.py`：先跑 Open Context 自己的 release validation 和测试，再同步副本、重建语义索引、跑本仓库测试，只把 `data/` 提交到 main，用 `config/builder-deploy.json` 的线上设置部署 Builder，等线上 `/api/meta` 的 `context_release` 变成新版本、语义索引就绪，再把 `context-live` 标签移到这个提交。任何一步失败就停下，这次运行失败，GitHub 发邮件给立正；部署没完成的，下一轮会再部署。想马上更新就运行 `gh workflow run update-context.yml -R sunyuzheng/ask-lizheng`。部署令牌存在仓库的 `builder` 环境里（只有 main 上的运行能读），换令牌时要一起换。
 
 索引建好后，`scripts/build_answer_map.py` 用它和语料重排材料地图（`data/answer-map.json`，回答服务在 `/api/answer-map` 提供给页面），几秒钟、不调用模型；地图和当前资料版本对不上时测试不通过。
 

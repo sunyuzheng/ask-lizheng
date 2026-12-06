@@ -47,6 +47,10 @@ class UpdateError(Exception):
     pass
 
 
+class StaleCheckout(UpdateError):
+    """No update or deployment has started. CI can safely refresh once."""
+
+
 class BranchMoved(Exception):
     """main changed under this run: start again from the new main."""
 
@@ -243,7 +247,7 @@ def run(force_deploy: bool = False, attempts: int = 3) -> str:
     if sh("git", "status", "--porcelain").strip():
         raise UpdateError("The checkout has local changes; run this in a clean clone of main.")
     if sh("git", "rev-parse", "HEAD").strip() != remote_main():
-        raise UpdateError("The checkout is not at main.")
+        raise StaleCheckout("The checkout is not at main.")
     deployer = module("deploy_builder")
     try:
         # Before anything is spent: the service would fail every signed call with any other token.
@@ -294,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except UpdateError as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 75 if isinstance(exc, StaleCheckout) else 1
 
 
 if __name__ == "__main__":

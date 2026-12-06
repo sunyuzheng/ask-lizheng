@@ -273,3 +273,12 @@ def test_open_context_code_runs_only_in_credential_free_children(monkeypatch):
     # Every child process, the planner among them, starts from quiet_env().
     monkeypatch.setenv("AI_BUILDER_TOKEN", "SYNTHETIC_PRIVATE_SENTINEL")
     assert "AI_BUILDER_TOKEN" not in updater.quiet_env()
+
+
+def test_only_initial_head_race_requests_fresh_checkout(pipeline, monkeypatch):
+    calls, state, _ = pipeline
+    state['remote'] = ['d' * 40]
+    assert updater.main(['run']) == 75
+    assert 'update' not in names(calls) and 'deploy' not in names(calls)
+    monkeypatch.delenv('AI_BUILDER_TOKEN')
+    assert updater.main(['run']) == 1

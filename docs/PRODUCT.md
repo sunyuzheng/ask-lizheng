@@ -120,7 +120,7 @@ Context infra 将原文、AI 整理的判断卡和按问题组装的证据包分
 
 立正问：「未来 open context 更新了这边直接更新还是需要手动改？」听说要手动同步、重建索引、经他批准再部署后，他说「全自动最好」。从此推到 Open Context main 就是批准它的内容进入问问立正：
 
-- GitHub 上的 `update-context` 每半小时比较一次 Open Context main 和这里钉住的版本。有新版本就先跑 Open Context 自己的校验和测试，再同步副本、重建语义索引、跑本仓库测试，只把 `data/` 提交到 main，用 `config/builder-deploy.json` 里的线上设置部署 Builder，等线上 `/api/meta` 报出新版本、语义索引就绪才算完成。`context-live` 标签记着线上答到哪一版，部署没完成的下一轮会再部署。
+- GitHub 上的 `update-context` 在上游推送时立即比较，另每三小时补查一次，核对 Open Context main 和这里钉住的版本。有新版本就先跑 Open Context 自己的校验和测试，再同步副本、重建语义索引、跑本仓库测试，只把 `data/` 提交到 main，用 `config/builder-deploy.json` 里的线上设置部署 Builder，等线上 `/api/meta` 报出新版本、语义索引就绪才算完成。`context-live` 标签记着线上答到哪一版，部署没完成的下一轮会再部署。
 - 只改资料，不改代码；任何一步失败就停，GitHub 发邮件给立正。部署前先确认 lizheng.ai 认这个令牌，并核对线上设置和仓库里的一致。
 - 重建索引只为新的或改过的文字调用 embedding，其余向量原样保留：同一版本重建不用一个 token、几秒完成；从前一版更新到 2eff9ac 只算了 321 个窗口、约36万 token（原来每次全量约八百万）。向量文件改成固定名字 `vectors.f32`，Git 只多存变化的部分，一次这样的更新给仓库加约0.3MB（原来约7MB）。
 - 线上 `/api/meta` 多了 `context_release`（发布清单的哈希）和 `context_commit`（Open Context 的提交），一看就知道答到哪一版。
