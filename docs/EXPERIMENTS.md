@@ -60,7 +60,7 @@ python scripts/answer_benchmark.py generate --cases CASE_ID --output .local/chec
 
 中断后确需补齐时，沿用同一计划和剩余预算，使用 `--execute --reuse-report OLD --retry-errors`，只重试失败部分，已成功的答案与已完成的选材保留。强制重做需要 `--fresh` 和明确的新信号。预算已经耗尽时，不能换目录、重置 id 或写临时 API 循环绕开停止。确有新的决策问题才另立实验，记录此前结论、增量投入与停止条件。
 
-账本在 `~/.local/state/ask-lizheng/experiments/<id>/`，跨进程、阶段和工作树共用；每份计划按内容哈希保存，同 id 改计划不会重置额度。私有报告留在项目 `.local/`，费用与计划留在私有目录；不公开密钥、账户账单或原始推理。账本只保存请求哈希与用量边界，不保存提示词或凭证。
+账本在 `~/.local/state/ask-lizheng/experiments/<id>/`，跨进程、阶段和工作树共用；每份计划按内容哈希保存，同 id 改计划不会重置额度。私有报告留在项目 `.local/`，费用与计划留在私有目录；不公开密钥、账户账单或原始推理。账本保存哈希、用量和私有报告路径，不保存提示词或凭证。分批执行共用题数上限。同一实验中，生成和评审会在调用前登记题目、轮次与输入的指纹。换文件名或工作树再跑会提示旧报告位置。先检查旧报告，跨工作树时将其复制到当前 `.local/` 再复用。评审映射或返回格式出错时停止派发新评审，已发出的并发请求仍可能完成。旧账本没有历史指纹，恢复旧实验时仍需指定旧报告。
 
 ```sh
 python scripts/experiment_guard.py status --experiment-plan .local/experiment.json

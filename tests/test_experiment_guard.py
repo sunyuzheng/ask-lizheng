@@ -123,3 +123,19 @@ def test_conclusion_closes_experiment_and_plain_clients_cannot_bypass_guard(tmp_
     with pytest.raises(ValueError, match="budgeted"):
         guard.require_guarded(SimpleNamespace(_transport=object()))
 
+
+
+def test_split_batches_share_case_limit_and_duplicate_claims_survive_restart(tmp_path):
+    exp, path = experiment(tmp_path, case_ids=["q", "other"])
+    exp.scope(["q"])
+    exp.claim("generate", "q", 0, PAYLOAD, tmp_path / "first.json")
+    other = guard.Experiment(path, root=exp.root, state_root=tmp_path / "shared-state")
+    other.scope(["q"])
+    with pytest.raises(ValueError, match="Combined batches"):
+        other.scope(["other"])
+    with pytest.raises(guard.ReuseRequired, match="first.json"):
+        other.claim("generate", "q", 0, PAYLOAD, tmp_path / "renamed.json")
+    assert "PRIVATE TEST INPUT" not in other.state_path.read_text()
+    assert not other.receipt().get("stopped")
+    other.claim("judge", "q", 0, PAYLOAD, tmp_path / "judge.json")
+    other.claim("generate", "q", 0, {"changed": True}, tmp_path / "changed.json")

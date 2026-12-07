@@ -28,6 +28,10 @@ class ExperimentStop(RuntimeError):
     pass
 
 
+class ReuseRequired(ExperimentStop):
+    """Pause this invocation without closing the budget for a safe resume."""
+
+
 def digest(value) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -87,8 +91,23 @@ class Experiment:
             raise ValueError("Name the cases, or explain why the full scope is necessary")
         if repeats > 1 and not str(p.get("why_repeats", "")).strip():
             raise ValueError("Repeated sampling needs a decision-relevant variance question")
-        if (fresh or retry) and not str(p.get("new_signal", "")).strip():
+        if (fresh or retry) and not (isinstance(p.get("new_signal"), str) and p["new_signal"].strip()):
             raise ValueError("Fresh or retried calls need an explicit incremental signal")
+
+        with self.locked() as state:
+            cases = set(state.get("case_hashes", [])) | {digest(case) for case in case_ids}
+            if len(cases) > p["max_cases"]:
+                raise ValueError("Combined batches exceed the experiment case limit")
+            state["case_hashes"] = sorted(cases)
+
+    def claim(self, stage, case_id, repeat, inputs, output, *, retry=False):
+        """Claim before dispatch so a renamed report or concurrent checkout cannot pay twice."""
+        key = digest([stage, case_id, repeat, inputs])
+        with self.locked() as state:
+            reports = state.setdefault("reports", {})
+            if key in reports and not retry:
+                raise ReuseRequired(f"Already started. Inspect or resume with --reuse-report {reports[key]}")
+            reports[key] = str(Path(output).resolve())
 
     @contextmanager
     def locked(self):

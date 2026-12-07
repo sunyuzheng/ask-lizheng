@@ -108,6 +108,22 @@ def test_paired_judge_sees_gold_and_actual_inputs_once_per_repeat(tmp_path, monk
     args.reuse_report, args.output, args.reuse_only = output, output.with_name("reused.json"), True
     reused = asyncio.run(bench.judge(args, ""))
     assert len(captured) == 2 and all(r.get("reused") for r in reused["pairs"])
+    # A malformed first response must not spend the rest of a serial batch.
+    calls = []
+
+    async def broken_batch():
+        def broken(request):
+            calls.append(request)
+            return httpx.Response(200, json={})
+        broken_args = SimpleNamespace(**vars(args))
+        broken_args.output = output.with_name("broken.json")
+        broken_args.reuse_report, broken_args.reuse_only, broken_args.concurrency = None, False, 1
+        async with httpx.AsyncClient(transport=httpx.MockTransport(broken)) as client:
+            return await bench.judge(broken_args, "fake", client)
+
+    failed = asyncio.run(broken_batch())
+    assert failed["stopped"] and failed["pairs"][1]["skipped"] and len(calls) == 1
+
     old_prompt = bench.judge_prompt()
     monkeypatch.setattr(bench, "judge_prompt", lambda: old_prompt + " Changed evaluation instruction.")
     args.output = output.with_name("changed-judge.json")

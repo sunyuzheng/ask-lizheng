@@ -222,7 +222,7 @@ async def generate(args, token: str, client=None) -> dict:
     if previous and not getattr(args, "fresh", False) and any(previous.get(k) != report[k] for k in (
             "implementation_sha256", "answer_model", "backup_model")):
         raise ValueError("Cached implementation/model changed; narrow the experiment and explicitly justify --fresh")
-    previous_rows = {(r["id"], r["repeat"]): r for r in previous.get("runs", [])} if previous else {}
+    previous_rows = {(r["id"], r["repeat"]): r for r in previous.get("runs", []) if not r.get("skipped")} if previous else {}
     semaphore = asyncio.Semaphore(args.concurrency)
     stopped = asyncio.Event()
 
@@ -249,6 +249,9 @@ async def generate(args, token: str, client=None) -> dict:
                 elif stopped.is_set():
                     row.update(error="experiment_stopped", skipped=True)
                 elif value["route"] == "generate":
+                    if experiment is not None:
+                        experiment.claim("generate", case_id, repeat, [model, backup, inputs[case_id]["model_messages"]],
+                                         args.output, retry=args.fresh or bool(reusable and args.retry_errors and "error" in cached))
                     passages = value["passages"]
                     kwargs = {}
                     if case_id not in fact_cases and impl.selection is not None:
@@ -290,7 +293,7 @@ async def generate(args, token: str, client=None) -> dict:
                 row.update(error="experiment_stopped", skipped=True)
                 report["stopped"] = str(exc)
                 stopped.set()
-                if experiment is not None:
+                if experiment is not None and not isinstance(exc, experiments.ReuseRequired):
                     experiment.stop(str(exc))
             except impl.answers.ProviderFailure as exc:
                 row["error"] = exc.code
@@ -452,7 +455,7 @@ async def judge(args, token: str, client=None) -> dict:
     experiment = (experiments.execution(args, list(cases), repeats)
                   if client is None and not getattr(args, "reuse_only", False) else None)
     previous, previous_sha = prior_report(args)
-    previous_rows = {(r["id"], r["repeat"]): r for r in previous.get("pairs", [])} if previous else {}
+    previous_rows = {(r["id"], r["repeat"]): r for r in previous.get("pairs", []) if not r.get("skipped")} if previous else {}
     report = {"schema_version": 1, "kind": "paired-answer-judgment", "judge_model": JUDGE_MODEL,
               "fixture_sha256": baseline["fixture_sha256"], "context_commit": baseline["context_commit"],
               "baseline_report_sha256": evidence.digest(args.baseline.read_bytes()),
@@ -479,7 +482,10 @@ async def judge(args, token: str, client=None) -> dict:
                          for side in values}
             except (ValueError, KeyError, TypeError) as exc:
                 row["error"] = "evidence_mapping_" + type(exc).__name__
+                row["skipped"] = True
                 row["mapping_error"] = str(exc)
+                report["stopped"] = "Fix evidence mapping before judging more pairs"
+                stopped.set()
                 report["pairs"].append(row)
                 report["pairs"].sort(key=lambda item: (item["id"], item["repeat"]))
                 report["summary"] = judge_summary(report["pairs"], report["criteria"])
@@ -513,6 +519,9 @@ async def judge(args, token: str, client=None) -> dict:
                     elif stopped.is_set():
                         row.update(error="experiment_stopped", skipped=True)
                     else:
+                        if experiment is not None:
+                            experiment.claim("judge", case_id, repeat, row["request_sha256"], args.output,
+                                             retry=args.fresh or bool(cached and args.retry_errors and "error" in cached))
                         response = await provider.post(URL, json=payload, headers={"Authorization": "Bearer " + token}, timeout=180, follow_redirects=False)
                         response.raise_for_status()
                         value = validate_judgment(json.loads(response.json()["choices"][0]["message"]["content"]))
@@ -522,10 +531,12 @@ async def judge(args, token: str, client=None) -> dict:
                     row.update(error="experiment_stopped", skipped=True)
                     report["stopped"] = str(exc)
                     stopped.set()
-                    if experiment is not None:
+                    if experiment is not None and not isinstance(exc, experiments.ReuseRequired):
                         experiment.stop(str(exc))
                 except Exception as exc:
                     row["error"] = "judge_" + type(exc).__name__
+                    report["stopped"] = "Inspect the failed judgment before resuming"
+                    stopped.set()
         report["pairs"].append(row)
         report["pairs"].sort(key=lambda item: (item["id"], item["repeat"]))
         report["summary"] = judge_summary(report["pairs"], report["criteria"])
