@@ -2,6 +2,11 @@ name: Verify public project
 on:
   push:
     branches: [main]
+    # Monitor-only changes do not enter the app image.
+    paths-ignore:
+      - .github/workflows/health.yml
+      - scripts/builder_health.py
+      - tests/test_builder_health.py
   pull_request:
   workflow_dispatch:
 permissions:

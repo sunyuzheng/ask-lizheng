@@ -32,15 +32,35 @@ HOSTING_NOTICE_DAYS = 60
 RELEASE_GRACE_HOURS = 3
 
 
-def get(url: str, token: str = "", timeout: float = 60) -> dict:
+class ProbeError(Exception):
+    """Only controlled labels and status codes may appear in public logs."""
+
+
+def get(label: str, url: str, token: str = "", timeout: float = 20) -> dict:
     headers = {"Accept": "application/json", "User-Agent": "ask-lizheng-health"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
-        value = json.loads(response.read(2_000_000))
-    if not isinstance(value, dict):
-        raise ValueError("unexpected response")
-    return value
+    request = urllib.request.Request(url, headers=headers)
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                value = json.loads(response.read(2_000_000))
+            if not isinstance(value, dict):
+                raise ValueError("unexpected response")
+            return value
+        except urllib.error.HTTPError as error:
+            limited = error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"
+            reason = f"HTTP {error.code}" + (" (rate limit)" if limited else "")
+            transient = error.code in {408, 500, 502, 503, 504}
+            error.close()
+        except OSError as error:
+            reason, transient = type(error).__name__, True
+        except ValueError:
+            raise ProbeError(f"{label}: invalid JSON response") from None
+        if attempt or not transient:
+            raise ProbeError(f"{label}: {reason}") from None
+        print(f"{label}: {reason}, retrying once", file=sys.stderr)
+        time.sleep(5)
 
 
 def when(value: str) -> datetime:
@@ -50,13 +70,13 @@ def when(value: str) -> datetime:
 
 def check(token: str, now: datetime) -> tuple[list[str], list[str]]:
     problems, notes = [], []
-    usage = get(API + "/usage/summary", token)
+    usage = get("Builder usage", API + "/usage/summary", token)
     ceiling, spent = float(usage["cost_ceiling_usd"]), float(usage["lifetime_cost_usd"])
     notes.append(f"AI spend ${spent:.2f} of the ${ceiling:.0f} ceiling")
     if usage.get("over_cost_ceiling") or ceiling - spent < MIN_BUDGET_USD:
         problems.append(f"Builder 账号的 AI 花费已到 ${spent:.0f}，上限 ${ceiling:.0f}；到上限后所有回答都会停。请鸭哥调高上限。")
 
-    deployment = get(API + "/deployments/" + SERVICE, token)
+    deployment = get("Builder deployment", API + "/deployments/" + SERVICE, token)
     notes.append(f"deployment {deployment.get('status')}")
     if deployment.get("status") not in {"HEALTHY", "SLEEPING"}:
         problems.append(f"回答服务的部署状态是 {deployment.get('status')}，不是正常运行。")
@@ -67,10 +87,10 @@ def check(token: str, now: datetime) -> tuple[list[str], list[str]]:
         if days < HOSTING_NOTICE_DAYS:
             problems.append(f"回答服务的免费托管 {expires[:10]} 到期（还有{days}天），要请鸭哥延期或换地方。")
 
-    meta = get(META_URL, timeout=90)
+    meta = get("Live metadata", META_URL, timeout=55)
     if meta.get("model_ready") is not True or meta.get("semantic_ready") is not True:
         problems.append("回答服务报告模型或语义索引没就绪。")
-    upstream = get(UPSTREAM_MAIN)
+    upstream = get("GitHub Open Context", UPSTREAM_MAIN, os.environ.get("GITHUB_TOKEN", ""))
     latest, at = upstream["sha"], when(upstream["commit"]["committer"]["date"])
     notes.append(f"answers from Open Context {str(meta.get('context_commit', ''))[:7]}, latest {latest[:7]}")
     if meta.get("context_commit") != latest and (now - at).total_seconds() > RELEASE_GRACE_HOURS * 3600:
@@ -85,7 +105,9 @@ def main() -> int:
         return 1
     try:
         problems, notes = check(token, datetime.now(timezone.utc))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
+    except ProbeError as error:
+        problems, notes = [f"体检未完成 ({error})"], []
+    except (OSError, ValueError, KeyError, TypeError) as error:
         problems, notes = [f"体检本身没跑完：{type(error).__name__}"], []
     lines = ["Builder health " + time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), *("- " + note for note in notes),
              *(["", "要看一下："] + ["- " + problem for problem in problems] if problems else [])]

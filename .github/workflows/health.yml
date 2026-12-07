@@ -27,5 +27,7 @@ jobs:
           sparse-checkout: scripts
           persist-credentials: false
       - env:
+          # Avoid the shared anonymous GitHub API quota on hosted runners.
+          GITHUB_TOKEN: ${{ github.token }}
           AI_BUILDER_TOKEN: ${{ secrets.AI_BUILDER_TOKEN }}
         run: python3 scripts/builder_health.py
