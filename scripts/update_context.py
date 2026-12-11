@@ -217,17 +217,31 @@ def same_settings(meta: dict, settings: dict) -> bool:
             and (meta.get("ops_logging") or {}).get("enabled") is settings["enable_ops"])
 
 
-def wait_live(release: str, timeout: float = 1200, interval: float = 20) -> dict:
+def expected_engine(model: str) -> dict:
+    # Run the actual implementation in a credential-free process, never in the sparse check job.
+    value = json.loads(sh(sys.executable, "-c",
+        "from server.answer_contract import engine_fingerprint; from server.answers import model_options; "
+        "import sys,json; print(json.dumps(dict(answer_engine_sha256=engine_fingerprint(), "
+        "reasoning_effort=model_options(sys.argv[1]).get('reasoning_effort'))))", model))
+    if not re.fullmatch(r"[a-f0-9]{64}", value.get("answer_engine_sha256", "")):
+        raise UpdateError("Invalid local engine identity")
+    return value
+
+
+def wait_live(release: str, *, commit: str, settings: dict, timeout: float = 1200, interval: float = 20) -> dict:
+    expected = {**expected_engine(settings["model"]), "context_release": release, "context_commit": commit,
+                "semantic_ready": True, "model_ready": True}
     deadline = time.monotonic() + timeout
     while True:
         try:
             meta = live_meta()
-            if meta.get("context_release") == release and meta.get("semantic_ready") is True and meta.get("model_ready") is True:
+            if (same_settings(meta, settings) and all(key in meta and meta[key] == val for key, val in expected.items())
+                    and meta["semantic_ready"] is True and meta["model_ready"] is True):
                 return meta
         except UpdateError:
             pass
         if time.monotonic() >= deadline:
-            raise UpdateError("Deployed, but the live service does not answer from the new release with its semantic index.")
+            raise UpdateError("Live context commit, release, answer engine, model settings or readiness did not converge. Tag unchanged.")
         time.sleep(interval)
 
 
@@ -270,7 +284,7 @@ def run(force_deploy: bool = False, attempts: int = 3) -> str:
                 review = deployer.settings_review(head)
                 # Verified just above with git, which no API rate limit can turn away.
                 deployer.deploy(review, token, poll_seconds=10, max_wait_seconds=1200, build_logs=True, verified_commit=head)
-                wait_live(main_lock["release_manifest_sha256"])
+                wait_live(main_lock["release_manifest_sha256"], commit=main_lock["source_commit"], settings=settings)
                 sh("git", "push", "--quiet", "--force", "origin", f"{head}:refs/tags/{LIVE_TAG}")
                 lines = [f"问问立正 now answers from Open Context {str(main_lock.get('source_commit', ''))[:7]} (deployed {head[:7]})."]
                 if updated:

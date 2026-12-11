@@ -162,6 +162,8 @@ def placed_fact_notes(evidence) -> list[str]:
     if evidence.get("fact_scope") == "current":
         notes.append(f"{whose}这一条按现在的页面核对过，讲的是现在；问现在的情况按它回答。别的来源讲的是各自发表时的情况，"
                      "只当作当时的事来讲，不和这一条合起来当成现在的办法。")
+    if evidence.get("fact_scope") == "legacy":
+        notes.append(f"{whose}这条只适用于原来已购买的人，不能推成新购买或单独会员的权益。")
     return notes
 
 
@@ -170,6 +172,15 @@ def model_evidence(passage) -> dict:
     note = passage.source.get("attribution_note", "")
     if note and note not in attribution["notes"]:
         attribution["notes"].append(note)
+    focus = passage.evidence.get("claim_anchor")
+    if focus and focus in passage.evidence.get("excerpt", ""):
+        attribution["focus_quote"] = focus
+        attribution["notes"].append("focus_quote 是本段中可以回看的一句话。结合上下文判断它是否适用。区分原文已指出应考虑的条件与读者尚未提供的个人情况，前者若影响选择，应说明出处，后者可以追问。")
+    if passage.evidence.get("timeline"):
+        attribution["notes"].append("按各段的发表日期、问题和适用条件比较。只有原文能证明变化时才说观点发生了变化。")
+    if passage.evidence.get("work_group"):
+        attribution["notes"].append("同一作品的不同片段或版本只算一份依据，时间点各自独立。")
+        attribution["work_group"] = passage.evidence["work_group"]
     attribution["notes"].extend(placed_fact_notes(passage.evidence))
     return {"id": passage.source["id"], "title": passage.source["title"],
             "author": passage.source.get("author", "未标明"),

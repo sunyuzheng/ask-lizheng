@@ -1,9 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AnswerMap, loadAnswerMap, membersOnly, sourceItem} from './answer-map.js';
 
-const STEPS = ['查找原文', '匹配材料', '整理回答', '核对出处'];
-const STAGE = {retrieving: 0, matching: 1, thinking: 2, drafting: 2, checking: 3, repairing: 3};
-
 /**
  * What the stream has shown so far, in the map's terms: every candidate the answer may draw on,
  * and the sources it cites with the numbers its text uses. The final answer numbers its sources
@@ -14,16 +11,16 @@ export function answerMapState(map, message, live, selected = null) {
   const result = message.result;
   const shown = result ? result.sources || [] : [...(message.previewSources || []), ...(message.partial?.sources || [])];
   const sources = new Map(shown.map(source => [source.id, source]));
-  const candidates = message.mapCandidates?.length
+  const candidates = result ? [] : message.mapCandidates?.length
     ? message.mapCandidates.map(row => ({id: row.id, item: sourceItem(map, null, row.key)}))
     : (message.previewSources || []).map(source => ({id: source.id, item: sourceItem(map, source)}));
   // While it is written, the partial answer keeps the candidates' numbers; afterwards the answer's own.
   const cited = (result ? result.sources || [] : message.partial?.sources || [])
     .map(source => ({id: source.id, item: result ? sourceItem(map, source) : candidates.find(row => row.id === source.id)?.item ?? sourceItem(map, source)}));
-  const cards = (message.approach?.cards || []).filter(card => map.cardIndex.has(card.id));
+  const cards = result ? [] : (message.approach?.cards || []).filter(card => map.cardIndex.has(card.id));
   return {
     live: live && !result, done: !!result,
-    stage: result ? 'done' : message.progress?.stage || 'retrieving',
+    stage: result ? 'done' : message.progress?.stage || '',
     candidates, cards, cited, sources, selected,
   };
 }
@@ -63,13 +60,13 @@ export function AnswerMapPanel({message, live = false, selected = null, onSelect
     [map, message.previewSources, message.mapCandidates, message.approach, message.partial, message.result, message.progress?.stage, live, selected]);
   useEffect(() => { if (state) view.current?.update(state); }, [state]);
 
-  const step = STAGE[message.progress?.stage] ?? 0;
-  const steps = <ol className="answer-map-steps" aria-label="处理步骤">
-    {STEPS.map((label, index) => <li key={label} className={index < step ? 'done' : index === step ? 'current' : ''} aria-current={index === step ? 'step' : undefined}>{label}</li>)}
+  const step = (message.steps?.length || 0) - 1;
+  const steps = step >= 0 && <ol className="answer-map-steps" aria-label="处理步骤">
+    {message.steps.map((label, index) => <li key={index} className={index < step ? 'done' : 'current'} aria-current={index === step ? 'step' : undefined}>{label}</li>)}
   </ol>;
   // Without the map the steps still say where the answer is.
   if (failed) return live ? <div className="answer-map-fallback">{steps}</div> : null;
-  const found = state?.candidates.filter(row => row.item >= 0).length || 0;
+  const found = message.mapCandidates?.length || message.previewSources?.length || 0;
   const cards = state?.cards || [];
   const numbered = message.result?.sources?.length || 0;
   const members = (message.result?.sources || []).some(membersOnly);
@@ -83,7 +80,7 @@ export function AnswerMapPanel({message, live = false, selected = null, onSelect
     </div>
     <figcaption>
       {live ? steps : numbered > 0 && <p className="answer-map-lead">
-        亮着的{numbered}份是{message.result.status === 'sources-only' ? '找到的材料' : '这条回答引用的'}{reach}。点编号打开原视频或原帖。
+        亮着的{numbered}份是{message.result.status === 'answered' ? '这条回答引用的' : '找到的材料'}{reach}。点编号打开原视频或原帖。
         {members && <span className="answer-map-member">金色的是会员内容，打开需要会员。</span>}
       </p>}
       {((live && found > 0) || cards.length > 0) && <p className="answer-map-counts">

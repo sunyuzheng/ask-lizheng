@@ -704,7 +704,7 @@ def assemble_answer(answer: ModelAnswer, passages: list[Passage], final: bool = 
     used.update(MARK.findall(answer.summary + " " + answer.limitations))
     reasons = {item.source_id: unlabeled(item.reason, titles, 150) for item in answer.source_reasons}
     def source_with_reason(passage):
-        return {**passage.source, "reason": reasons.get(passage.source["id"], "可回到原文核对这部分判断")}
+        return {**passage.source, "reason": reasons.get(passage.source["id"], passage.source.get("reason") or "可回到原文核对这部分判断")}
     selected = [source_with_reason(passage) for passage in passages if passage.source["id"] in used]
     if not selected and answer.status != "unsupported":
         selected = [source_with_reason(passage) for passage in passages[:5]]
@@ -725,7 +725,7 @@ def guest_reading_result(passages: list[Passage], people: list[str] | None = Non
     """Named-person reading requests are source navigation with exact attribution."""
     selected, seen = [], set()
     for passage in passages:
-        family = passage.evidence.get("source_family") or passage.source["url"].split("&t=")[0]
+        family = passage.evidence.get("work_id") or passage.evidence.get("source_family") or passage.source["url"].split("&t=")[0]
         if family not in seen:
             selected.append(passage); seen.add(family)
     result = sources_only(selected, intent="find")

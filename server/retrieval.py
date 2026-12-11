@@ -340,6 +340,8 @@ class ContextIndex:
         self._attributed_speakers: set[str] = set()
         self.names = NameIndex.from_catalog({})
         self.fact_catalog = None
+        from .knowledge import Knowledge
+        self.knowledge = Knowledge()
 
     def load(self) -> None:
         lock_path = self.root.parent / "context-lock.json"
@@ -389,6 +391,7 @@ class ContextIndex:
         self.architecture = restore(self.root, self.documents, self.store.meta("cards", {}))
         from .current_facts import FactCatalog
         self.fact_catalog = FactCatalog.load(self)
+        self.knowledge.bind(self)
 
     def _store(self, pinned: bool) -> Store:
         """The store of this release: kept beside a pinned pack (built into the image), in memory for
@@ -511,6 +514,11 @@ class ContextIndex:
         lookup = self.factual_lookup(question, context, history, intent=intent)
         if lookup is not None:
             return lookup.passages[:limit]
+        from .knowledge import retrieve_with_coverage
+        return retrieve_with_coverage(self, question, context, history, limit, semantic_candidates, intent)
+
+    def _ranked(self, question, context, history, limit, semantic_candidates, intent):
+        from .knowledge import count_hint, count_score, lesson_window
         briefs = self.briefs
         history = history or []
         query = self.retrieval_query(question, history)
@@ -569,6 +577,8 @@ class ContextIndex:
         for identity in participants:
             candidates.update(self.by_participant.get(identity, ()))
         ranked = []
+        quantity = count_hint(question) if intent == "find" else None
+        exact_titles = {}
         for index in sorted(candidates):
             if index not in eligible:
                 continue
@@ -608,6 +618,9 @@ class ContextIndex:
                 score *= .68
             if re.search(r"Main Community｜|Knowledge Bank｜|访谈过的.*列表|报名指南|产品入口", row.title) and not re.search(r"社区|课程|产品|入口|报名|community|knowledge bank", query, flags=re.I):
                 score *= .35
+            if quantity and quantity.search(re.sub(r"\s+", "", row.title)):
+                exact_titles[index] = count_score(question, row.title)
+                score *= exact_titles[index]
             ranked.append((score, index))
         ranked.sort(key=lambda row: (-row[0], briefs[row[1]].title))
         # Reciprocal rank fusion preserves exact-word matches while admitting
@@ -654,6 +667,8 @@ class ContextIndex:
                 coverage = sum(weights[t] for t in topic_terms
                                if index in in_body[t] or index in in_title[t]) / topic_weight
                 fused[index] *= 1 + coverage
+        for first in exact_titles.keys() & fused.keys():
+            fused[first] *= exact_titles[first]
         ranked = sorted(((score, index) for index, score in fused.items()),
                         key=lambda row: (not participant_match(row[1]), -row[0], briefs[row[1]].title))
         if intent == "find" and len(participants) > 1:
@@ -764,6 +779,8 @@ class ContextIndex:
                 if getattr(doc, "timestamp_mode", "") != "display-only" and url.startswith("https://www.youtube.com/watch?v="):
                     source["url"] = url.split("&t=", 1)[0] + f"&t={first}s"
                 evidence.update({k: v for k, v in source.items() if k != "excerpt"})
+            if doc.source_type == "course-lesson" and not focused and not participants:
+                passage = lesson_window(self, passage, {t: weights[t] for t in primary[:36] if len(t) > 1}, semantic_candidates)
             passages.append(passage)
         # A named programme remains reachable even when its conversation has
         # no attributable own statements. Return its entry, not guest speech.
@@ -797,6 +814,7 @@ class ContextIndex:
         if timestamp:
             source["timecode"] = timestamp
         evidence = {**source, **self.name_evidence(getattr(doc, "participant_entity_ids", "").split("；")),
+                    "work_id": getattr(doc, "work_id", "") or self.briefs[index].family,
                     "document_id": doc.id, "docindex": index, "source_path": doc.path, "source_family": self.briefs[index].family, "source_context": doc.source_context,
                     "yuzheng_stance_weight": doc.yuzheng_stance_weight,
                     "content_origin": doc.content_origin, "publisher": doc.publisher,

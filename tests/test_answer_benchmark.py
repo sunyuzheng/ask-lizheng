@@ -247,3 +247,26 @@ def test_full_answers_cannot_accidentally_be_written_to_public_docs(tmp_path, mo
     monkeypatch.setattr(bench, "ROOT", tmp_path)
     with pytest.raises(ValueError, match=".local"):
         bench.require_private_output(tmp_path / "docs/answers.json")
+
+
+def test_opt_in_pipeline_pair_rejects_changed_code_sources_or_fallback():
+    import copy
+    user = {"role": "user", "content": "same"}
+    a = {"answer_model": "deepseek-v4-flash", "implementation_sha256": "a"*64, "backup_model": None,
+         "fixture_sha256": "b"*64, "context_commit": "c"*40, "query_vector_sha256": "d"*64,
+         "inputs": {"q": {"route": "generate", "request": {"question":"demo"}, "sources":[{"id":"S1"}],
+                           "model_messages": [{"role":"system", "content":"stream"}, user], "source_snapshots":[{"id":"S1"}]}}}
+    b = copy.deepcopy(a)
+    b["answer_model"] = "deepseek-v4-pro"
+    b["inputs"]["q"]["model_messages"][0]["content"] = "other transport"
+    with pytest.raises(ValueError, match="answer_model"):
+        bench.check_pair(a, b)
+    bench.check_pair(a, b, True)
+    for key, value in [("implementation_sha256", "changed"), ("backup_model", "fallback"), ("context_commit", "other")]:
+        with pytest.raises(ValueError):
+            bench.check_pair(a, {**b, key: value}, True)
+    for field in ("sources", "request", "model_messages", "source_snapshots"):
+        changed = copy.deepcopy(b)
+        changed["inputs"]["q"][field] = []
+        with pytest.raises(ValueError):
+            bench.check_pair(a, changed, True)

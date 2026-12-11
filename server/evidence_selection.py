@@ -42,7 +42,11 @@ async def select_evidence(client, token, model, request, passages):
                     or any(not isinstance(i, str) for i in ids) or len(ids) != len(set(ids))
                     or not set(ids) <= known):
                 return passages
-            return [p for p in passages if p.source["id"] in ids]
+            # The selector ranks ordinary evidence. It must not demote an exact, bound
+            # product fact in favour of an old announcement on the same subject.
+            return [p for p in passages if p.source["id"] in ids or
+                    (p.evidence.get("supplement") and p.evidence.get("fact_scope") in {"current", "legacy"}
+                     and not p.evidence.get("fact_placed_only"))]
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
         # A failed ranking method cannot make an otherwise usable source ineligible.
         return passages

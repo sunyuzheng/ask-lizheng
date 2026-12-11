@@ -24,11 +24,13 @@ FACETS = {"duration", "curriculum", "access", "path", "career", "education", "af
 PINNED_ONLY = {"entry"}
 PROFILE = {"career", "education", "affiliation"}
 HISTORICAL = re.compile(r"旧版|老版|当时|那时|那时候|以前的|过去的|历史|曾经的|当年|原来.{0,4}版|公告|更新里|(?:20\d\d年|\d{1,2}月).{0,8}(?:版|课程|课表|会员|方案)|previous edition|old version", re.I)
-LEGACY = re.compile(r"已购|买过|原有权限|老学员|老用户|已有权限|购买过|以前买的|之前买的|grandfathered", re.I)
+LEGACY = re.compile(r"(?:去年|前年|以前|之前|当时|那时|过去|[0-9]{4}年)(?:就)?买|已购|买过|原有权限|老学员|老用户|已有权限|购买过|以前买的|之前买的|grandfathered", re.I)
 PRESENT = re.compile(r"现在|目前|当前|如今|还在|仍在|现任|currently|still work", re.I)
+# Asking for an edition and asking for the current facts are independent of the UI mode.
+WORK_REQUEST = re.compile(r"哪[一几]?(?:期|篇|集|段)|(?:找|搜|以前|当年|之前|讲过|提到|发过|那[一几]?|看过|推荐).{0,24}(?:视频|文章|回放|访谈|播客|节目|原帖|原文)|(?:视频|文章|回放|访谈|播客|节目).{0,8}(?:里|中|说|讲|提到)|(?:find|locate).{0,20}(?:video|article|episode)", re.I)
 FOLLOWUP = re.compile(r"^(?:多久|多长|多少|几节|几门|还含|包含什么|学什么|需要多长|要多久)")
 # Applications and comparisons require reasoning beyond a catalogue sentence.
-OPEN_QUESTION = re.compile(r"为什么|为何|觉得|认为|看法|观点|评价|启发|认同|值得|怎么看|怎么安排|如何安排|帮我|适合我|给我建议|怎么设计|如何设计")
+OPEN_QUESTION = re.compile(r"为什么|为何|觉得|认为|看法|观点|评价|启发|认同|值得|怎么看|怎么安排|如何安排|帮我|适合我|给我建议|怎么设计|如何设计|如何规划|怎么规划|适合|该不该|要不要|有必要|怎么选|如何选")
 # A word that names a subject only where it stands alone. On this site 社区 said with no owner is his community:
 # 加入社区要钱吗 got no entry line, while 开源社区, 我的社区, 付费社区, Reddit 社区 and 社区运营 are someone else's or
 # another word. Alone means: it opens the question or follows punctuation or a joining verb, no Latin name stands in
@@ -119,8 +121,12 @@ class FactCatalog:
             if excerpt not in plain_text(doc.text):
                 continue
             passage = index.passage(i, doc, "", src["url"], excerpt)
+            reason = {"current": "可在官网核对这条现行说明", "legacy": "可核对老学员已购课程的适用范围",
+                      "record": "可在原文核对这段经历"}[row["scope"]]
+            passage.source["reason"] = passage.evidence["reason"] = reason
             passage.evidence["fact_subject"] = row["subject"]
             passage.evidence["fact_scope"] = row["scope"]
+            passage.evidence["fact_id"] = row["id"]
             return passage
         return None
 
@@ -138,13 +144,24 @@ class FactCatalog:
 
     def lookup(self, question, history=None, *, intent="understand", context="", other_people=(),
                supplement=False) -> FactLookup | None:
-        if not self.facts or intent == "find" or other_people:
+        if not self.facts or other_people:
             return None
         text = normalize(question)
-        if not supplement and (intent == "apply" or context.strip() or OPEN_QUESTION.search(text)):
+        # An earlier announcement can be the premise, not the question.
+        latest = re.split(r"[，,。！？?；;]\s*(?:那|但|那么)?(?=现在|目前|如今|当前)", text)
+        asks_now = len(latest) > 1 and not WORK_REQUEST.search(latest[-1]) and not HISTORICAL.search(latest[-1])
+        if WORK_REQUEST.search(text) and not asks_now:
             return None
+        if not supplement and (context.strip() or OPEN_QUESTION.search(text)):
+            # Advice may use wider evidence. A missing named fact must still stop
+            # an old announcement being used as a substitute for that fact.
+            support = self.lookup(question, history, intent=intent, context=context, supplement=True)
+            return support if support and support.gap else None
         recognized = [f for f in self.facts if (supplement or f.facet not in PINNED_ONLY)
                       and any(next(occurrences(text, term), None) for term in f.terms)]
+        if supplement and re.search(r"适合|该不该|要不要|有必要|值得|怎么选|如何选", text):
+            recognized.extend(f for f in self.facts if f.scope == "current" and
+                              f.facet in {"curriculum", "duration", "path", "access"} and f not in recognized)
         if not recognized:
             return None
         names = self.names_in(text)
@@ -159,7 +176,7 @@ class FactCatalog:
             subjects = {subject for _, _, subject in qualifier_names}
             if len(subjects) > 1 and not re.search(r"分别|各自|两门|都", text):
                 return FactLookup([], gap=True)
-            if HISTORICAL.search(previous) and not PRESENT.search(text):
+            if (HISTORICAL.search(previous) or WORK_REQUEST.search(previous)) and not PRESENT.search(text):
                 return None
             if not PRESENT.search(text) or LEGACY.search(previous):
                 scope_text += " " + normalize(previous)
@@ -172,7 +189,9 @@ class FactCatalog:
                                or (re.match(r"[，,:]", text[b:]) and not re.search(r"[你您]", text[b:]))
                                for a, b, _ in names)):
             return None
-        if not profile and (HISTORICAL.search(scope_text) or (supplement and HISTORICAL.search(context))):
+        # "当时买了，现在还能看吗" asks for continuing rights, not for the old advertisement.
+        continuing = LEGACY.search(scope_text) and (PRESENT.search(text) or re.search(r"还能|还可以|还享有", text))
+        if not profile and not continuing and not asks_now and (HISTORICAL.search(scope_text) or (supplement and HISTORICAL.search(context))):
             return None
         # A differently named edition or a specific point in a career cannot
         # inherit a record about the unsuffixed product or an undated past role.
@@ -181,7 +200,7 @@ class FactCatalog:
             unbound_text[a:b] = " " * (b - a)
         unspecified_date = re.search(r"(?<![0-9])(?:19|20)\d{2}(?![0-9])", "".join(unbound_text))
         variant = any(re.match(r"\s*(?:v\d|pro\b|max\b|plus\b|lite\b|enterprise\b|[\w]{1,6}版)", qualifier_text[b:]) for _, b, _ in qualifier_names)
-        if unspecified_date or (not profile and variant):
+        if (unspecified_date and not continuing) or (not profile and variant):
             return FactLookup([], gap=True)
         eligible_legacy = LEGACY.search(scope_text) and not re.search(r"新购|新买|刚买|现在买|准备买", scope_text)
         matches = [f for f in recognized if f.subject in subjects and
@@ -197,6 +216,10 @@ class FactCatalog:
             or any(not self.names_in(part) and re.search(r"课程|课(?:程|共|分|要|需|要用|多|一起|[?？])", part)
                    for part in joined))
         represented = {f.subject for f in matches if f.passage}
+        # A missing subject-specific record cannot silently shrink a comparison.
+        if len(joined) > 1:
+            missing_subject |= any(f.subject not in represented and f.facet in {m.facet for m in matches}
+                                   for f in candidates)
         passages = []
         quoted_by_path = {}
         omitted = False

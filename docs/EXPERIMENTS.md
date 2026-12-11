@@ -10,6 +10,19 @@
 
 如果另一个结果也不会改变采用、拒绝或下一步行动，就停止实验并交付。留出的风险如实记录；不用增加测试来消除一切不确定性。
 
+## 离线复盘读者问题
+
+在本机的 `.local/` 下放好获准使用的 Ops v4 JSONL，先冻结去重后的首问和旧出处链接。人工核对重点问题，给相应的 case 加上 `expected` 数组，每项填权威原文的 `url`（不带时间点）和连续原句 `anchor`。旧回答引了某个出处，只说明它当时被引用过。只有人工核过的原句用来判断目标有无丢失。删除请求也适用于本地样本，使用前按最新导出复核。
+
+```sh
+python scripts/replay_questions.py .local/ops.jsonl --freeze --output .local/cases.json
+python scripts/replay_questions.py .local/cases.json --baseline ../baseline --output .local/report.json
+```
+
+基线目录须包含其对应的资料包。默认分别回放 find、understand、apply，仅查本地资料，不带读者处境和历史，不发给模型或写入存档。报告不含问题正文。每次选新输出文件，原始导出、样本和报告都不上 Git。语义检索另用公开题和已有向量验证。
+
+对照模型时，`answer_benchmark.py judge --compare-models` 只接受同一实现上 Flash 与 Pro 的成对报告，两边要有相同的请求和初始证据，且都不启用备用模型。比较包含选材差异。只用公开测试题或合成题，付费执行仍按下文规定。
+
 ## 付费入口
 
 `answer_benchmark.py generate` 和 `judge` 默认只显示题目、轮数和工作量，**不联网、不读凭证、不覆盖报告**，生成默认一轮。`evidence_eval.py --refresh-vectors`、`retrieval_eval.py --refresh-vectors` 同样先预览；普通离线检索和证据检查照常运行。旧 `answer_eval.py`、`server.live_eval` 的付费入口已停用，历史结果保留。

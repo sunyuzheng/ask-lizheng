@@ -242,3 +242,17 @@ def test_anchor_never_joins_a_speakers_distant_turns():
         {'speaker_id':'guest:alpha','speaker_status':'audio-voice-match','text':'插入的另一位'},
         {'speaker_id':'yuzheng','speaker_status':'audio-voice-match','text':'尾句'}]})
     assert not attributed_anchor(passage,'首句尾句','yuzheng')
+
+
+@pytest.mark.parametrize("gap", [True, False])
+def test_direct_facts_skip_semantic_search_and_cards_even_in_offline_replay(gap):
+    from server import answers
+    passages = [] if gap else [Passage({"id": "S1"}, {"id": "S1"}, False)]
+    # Deliberately provide no retriever or vector ranker. Production skips both.
+    index = SimpleNamespace(factual_lookup=lambda *args, **kw: SimpleNamespace(gap=gap, passages=passages))
+    result = bench.prepare_case(SimpleNamespace(answers=answers), index, None, case(), array("f"))
+    assert result["direct_fact"] and not result["cards"]
+    assert result["passages"] == passages
+    assert result["route"] == ("fact-gap" if gap else "generate")
+    if gap:
+        assert result["result"]["status"] == "unsupported"

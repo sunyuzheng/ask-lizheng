@@ -69,6 +69,8 @@ status 还有 clarify（缺少实质条件）、unsupported（资料不支持）
 
 sources 事件另带 `candidates`：这次交给模型的全部候选材料（sources 只列前5份），每项是编号和材料在资料库里的位置，即 `corpus/` 下去掉扩展名的路径（`{"id":"S1","key":"videos/20250211-Y20_JOyMs3k"}`）；approach 另带 `cards`：这次用到的判断卡，含 id、title 和它所依据的候选编号 `source_ids`。页面用两者在材料地图上点亮对应的材料和判断卡。它们只在流里，不进 result，也不进存档；sources 里每份来源本身的字段不变。
 
+`GET /api/search` 和 SSE 的最终 `result` 可带顶层 `editions`，按本次返回的出处编号（例如 `S1`）查找同一作品的其他版本。每项含 `url`、`platform`、`title`。没有对应版本时可省略。它只供读者跳转，不参与引用编号，其他平台的链接不沿用原视频的时间点。候选、部分回答、归档和分享页都不要求此字段。
+
 ## 查看资料与状态
 
 `GET /api/answer-map` 返回材料地图的布局（`data/answer-map.json`，由 `scripts/build_answer_map.py` 从语料和语义索引生成，每次资料更新时重建）：`keys` 是每份材料的位置（同上），同序的 `kinds`、`t`、`r`、`g`、`d` 依次是它的形式、方向（万分之一圈，旧的圆盘画法用）、离中心的距离（千分之一，越远越新，旧画法用）、主题序号和发表日期（距2020-01-01的天数，时间长卷用）；`topics` 是各主题的名字和所占角度，`years` 是最里和最外的年份，`cards` 是判断卡的方向和所依据材料的序号，`release` 是它对应的 Open Context 提交。约75KB，请求带 `Accept-Encoding: gzip` 时约27KB。它对所有人都一样：`Cache-Control: public, max-age=600, s-maxage=3600, stale-while-revalidate=604800`，网络边缘保存一小时，服务睡着时先给旧的，资料更新后一小时内换新。页面不直接连这里：ask.lizheng.ai 的 `/api/answer-map` 和 lizheng.ai 的 `/api/ask-lizheng/answer-map` 都由 lizheng.ai 的函数 `api/ask-lizheng-answer-map.ts` 来取、按同样的设置缓存（直接把请求转给这里时 Vercel 不缓存，2026-10-13 上线时试过）。

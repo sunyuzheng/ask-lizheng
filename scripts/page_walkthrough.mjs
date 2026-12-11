@@ -5,7 +5,7 @@
 // written and withdrawn when the answer is written again, 问个类似的 under a conversation, and
 // someone else's shared page. Exits 1 with the failed checks.
 //
-//   npm run dev:rig                                   (in another terminal; note its port)
+//   ASK_RIG_OFFLINE=1 ASK_RIG_WAIT_MS=9600 npm run dev:rig  (in another terminal; note its port)
 //   ASK_URL=http://127.0.0.1:5173/ node scripts/page_walkthrough.mjs [folder for screenshots]
 //
 // Playwright is not a dependency of this project: PLAYWRIGHT_MODULE is the path of an installed
@@ -16,6 +16,10 @@ import path from 'node:path';
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const URL_ = process.env.ASK_URL || 'http://127.0.0.1:5173/';
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(URL_).hostname)) throw new Error('Use a local page rig');
+const meta = await fetch(new URL('/api/meta', URL_));
+const offline = meta.headers.get('X-Ask-Rig') === 'offline';
+if (process.env.ASK_RIG_OFFLINE === '1' && !offline) throw new Error('Start the rig with ASK_RIG_OFFLINE=1');
 const SHOTS = process.argv[2];
 if (SHOTS) fs.mkdirSync(SHOTS, {recursive: true});
 const browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM} : {});
@@ -34,6 +38,11 @@ async function open(size, url = URL_) {
 }
 const shot = (page, name) => (SHOTS ? page.screenshot({path: path.join(SHOTS, `${name}.png`)}) : null);
 const ask = async (page, question) => { await page.fill('#question', question); await page.click('button.send'); };
+
+if (offline) {
+  const {checkDrafts} = await import('./page_rig_checks.mjs');
+  await checkDrafts({browser, url: URL_, check, shot, meta: await meta.json()});
+}
 
 // Asking, then reading what others asked while the answer is written above.
 for (const [device, size] of Object.entries(SIZES)) for (const anchoring of [true, false]) {
@@ -86,6 +95,14 @@ for (const [device, size] of Object.entries(SIZES)) {
   });
   check(`${device}: the summary shows before any section is written`, first.text.length > 0 && first.sections === 0, first);
   check(`${device}: the summary is on screen without scrolling`, first.top >= 0 && first.bottom <= first.screen, first);
+  if (offline) {
+    const candidate = page.locator('.candidates .candidate').first();
+    check(`${device}: the candidate shows only its supplied excerpt, speaker and timestamp, no alternate editions`,
+      await candidate.locator('.excerpt-preview').isVisible() && (await candidate.innerText()).includes('Synthetic speaker')
+      && (await candidate.locator('.source-time').innerText()).includes('00:00:45') && !await page.locator('.source-editions').count());
+    const steps = await page.locator('.answer-map-steps li').allTextContents();
+    check(`${device}: only phases reached so far are shown`, steps.join() === '查找原文,匹配材料,整理回答', steps);
+  }
   await shot(page, `${device}-5-summary-first`);
   await page.waitForSelector('.partial .answer-section', {timeout: 60000});
   const order = await page.evaluate(() => {
@@ -97,6 +114,18 @@ for (const [device, size] of Object.entries(SIZES)) {
   await page.waitForSelector('.turn .answer', {timeout: 60000});
   const done = await page.evaluate(() => ({draft: !!document.querySelector('.partial'), summary: document.querySelector('.turn .answer .summary')?.textContent.trim()}));
   check(`${device}: the final answer takes the draft's place`, !done.draft && done.summary === first.text, done);
+  if (offline) {
+    await page.locator('.turn .summary .cite').first().click();
+    const source = page.locator(device === 'desktop' ? '.rail .source.selected' : '.turn .inline-sources .source.selected');
+    await source.locator('.excerpt').waitFor({state: 'visible'});
+    check(`${device}: the final citation opens its evidence with only that source’s alternate edition`,
+      !await page.locator('.candidates').count() && (await source.locator('.source-editions a').getAttribute('href')) === 'https://example.org/alternate'
+      && await page.locator('.turn .inline-sources .source-editions').count() === 1 && (await source.innerText()).includes('先核对条件')
+      && !(await page.locator('.turn .inline-sources').textContent()).includes('可回到原文核对这部分判断'));
+    check(`${device}: editions stay out of browser history`, await page.evaluate(() => !localStorage.getItem('ask-history-v1')?.includes('alternate')));
+    await page.waitForTimeout(700);
+    await shot(page, `${device}-8-evidence`);
+  }
   check(`${device}, summary first: no page errors`, page.errors.length === 0, page.errors);
   await page.context().close();
 }
@@ -146,6 +175,7 @@ for (const [device, size] of Object.entries(SIZES)) {
   await page.waitForSelector('.thread-others .qcard');
   const seen = await page.evaluate(() => ({scrollY, others: document.querySelectorAll('.thread-others .qcard').length}));
   check('a shared page opens at its top, with what others asked under it', seen.scrollY === 0 && seen.others > 0, seen);
+  if (offline) check('a shared page with no excerpts or editions does not invent any', !await page.locator('.excerpt, .excerpt-preview, .source-editions').count());
   check('shared page: no page errors', page.errors.length === 0, page.errors);
   await page.context().close();
 }

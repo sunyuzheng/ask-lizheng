@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {discoveryDetail} from '../src/discovery.js';
 import {sourceAttributionLabel} from '../src/source-attribution.js';
-import {sourceCopyText, sourceTypeLabel} from '../src/source-access.js';
+import {editionLinks, sourceCopyText, sourceReason, sourceTypeLabel} from '../src/source-access.js';
 
 const synthetic = {
   id:'S1', title:'Synthetic fixture', url:'https://example.org/fixture',
@@ -16,6 +16,20 @@ const synthetic = {
 test('an audio transcript is labelled as an audio source', () => {
   assert.equal(sourceTypeLabel({source_type:'audio-transcript',source_visibility:'public'}), '音频原稿');
   assert.equal(sourceTypeLabel({source_type:'guest-appearance-catalog',data_layer:'structured'}), '节目目录');
+});
+test('a reason adds specific information or is omitted', () => {
+  assert.equal(sourceReason({reason:'可回到原文核对这部分判断'}), '');
+  assert.equal(sourceReason({}), '');
+  assert.equal(sourceReason({reason:'先核对条件'}), '先核对条件');
+});
+test('editions belong to a final source, never to an earlier candidate with the same number', () => {
+  const link = {url:'https://example.org/other', platform:'YouTube', title:'Synthetic alternate'};
+  const result = {sources:[synthetic], editions:{S1:[link, link, {...link,url:synthetic.url}, {...link,url:'javascript:void 0'},
+    {...link,url:'https://somebody@example.org/'}, null]}};
+  assert.deepEqual(editionLinks(result, synthetic), [link]);
+  assert.deepEqual(editionLinks(result, {...synthetic,url:'https://example.org/candidate'}), []);
+  assert.deepEqual(editionLinks(null, synthetic), []);
+  assert.deepEqual(editionLinks({sources:[synthetic]}, synthetic), []);
 });
 async function detail(sources) {
   const prior = globalThis.fetch;

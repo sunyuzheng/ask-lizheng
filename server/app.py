@@ -343,7 +343,9 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         if not q.strip():
             raise HTTPException(422, "请输入一个主题或问题。")
         passages = await asyncio.to_thread(application.state.index.retrieve, q, limit=8, intent=intent)
-        return {"sources": [passage.source for passage in passages]}
+        sources = [p.source for p in passages]
+        editions = application.state.index.knowledge.editions_for(sources)
+        return {"sources": sources, **({"editions": editions} if editions else {})}
 
     @application.get("/api/quota")
     async def quota_status(request: Request):
@@ -510,7 +512,8 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 # An answer kept under the v4 notice: its page, and what the asking page needs to share it.
                 if ops_record_id is not None and payload.query_log_notice == "v4" and result["status"] == "answered":
                     final = {**final, "share": application.state.ops_records.share(ops_record_id, answer_slug, record_page)}
-                return final
+                editions = application.state.index.knowledge.editions_for(final.get("sources", []))
+                return {**final, "editions": editions} if editions else final
             try:
                 if initial_quota is not None:
                     yield sse("quota", initial_quota) + STREAM_HEARTBEAT
@@ -577,7 +580,15 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                     result = sources_only(passages, "找到这些节目，可以打开节目或原稿继续阅读。", "find") if passages else unsupported_result(passages)
                     yield sse("result", await settled_result(result))
                     return
-                yield sse("progress", {"stage": "matching", "message": "正在筛选能直接回答问题的原文…"}) + STREAM_HEARTBEAT
+                if any(p.evidence.get("timeline") for p in passages):
+                    message = "已找到不同时期的原文，正在对照各自讨论的问题…"
+                elif any(p.evidence.get("facet") for p in passages):
+                    message = "已按你提到的不同条件补查资料，正在筛选原文…"
+                elif any(p.evidence.get("fact_subject") for p in passages):
+                    message = "已找到对应的官方说明，正在核对适用范围…"
+                else:
+                    message = "正在筛选能直接回答问题的原文…"
+                yield sse("progress", {"stage": "matching", "message": message}) + STREAM_HEARTBEAT
                 try:
                     updates = asyncio.Queue()
                     async def partial(value):

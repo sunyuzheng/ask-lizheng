@@ -15,7 +15,7 @@ import {MARK_PATHS} from './mark.js';
 import playLogo from './badges/google-play-logo.png';
 import {answerService, PUBLIC_QA, publicQaCopy} from './public-qa.js';
 import {REPORT_COPY, REPORT_TEXT_MAX, reportCopy, reportPayload, sendReport} from './report.js';
-import {isMembersOnly, memberJoinUrl, memberVideoUrl, sourceAccessNote, sourceCopyText, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
+import {editionLinks, isMembersOnly, memberJoinUrl, memberVideoUrl, sourceAccessNote, sourceCopyText, sourceReason, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
 import {sourceAttributionLabel} from './source-attribution.js';
 import {AmbientMap, AnswerMapPanel} from './answer-map-panel.jsx';
 import {afterPartial, afterProgress} from './answer-draft.js';
@@ -29,6 +29,12 @@ const MODES = [
   {id: 'find', label: '从哪读起', hint: '说一个话题，AI挑出最值得先读的文章和视频，说明各讲什么、从哪篇开始。', placeholder: '比如：想了解AI时代怎么学习，先读哪几篇？'},
 ];
 const intentOf = (mode, personal) => (mode === 'find' ? 'find' : personal ? 'apply' : 'understand');
+const MODE_EXAMPLES = {
+  understand: '立正这几年对做数据科学家的建议有变化吗？',
+  apply: '我做数据分析师，今年 35 岁，现在转 AI 还来得及吗？',
+  find: '立正在哪一期讲过怎么同时管理几百个 AI 任务？',
+};
+const SITUATION_PROMPTS = ['我现在做什么', '我最担心什么', '我每周能投入多少时间'];
 const EXAMPLES = [
   {tag: '学习与成长', question: '我做出了几个AI项目，怎么知道自己是真的学会了？', intent: 'apply'},
   {tag: '工作与价值', question: '用AI效率变高了，为什么我的工作价值没变？', intent: 'understand'},
@@ -42,6 +48,8 @@ const BACKGROUND = [
   {key: 'facts', label: '现在的情况、卡点或限制', prompt: '目前的情况与限制', placeholder: '发生了什么？你觉得卡在哪？有哪些不能忽略的条件？', max: 1000, multiline: true},
   {key: 'tried', label: '已经试过什么', prompt: '已经试过的办法', placeholder: '做过哪些尝试，得到什么反馈？', max: 700},
 ];
+const EMPTY_BACKGROUND = {goal: '', facts: '', tried: ''};
+const FACTS_MAX = BACKGROUND.find(field => field.key === 'facts').max;
 // Every answer is labeled as AI-written at the top, so only the sections that differ say so:
 // a faithful paraphrase of the material, or the AI applying it (to the reader's situation when given).
 const kindLabel = (kind, personal) => kind === 'source' ? '材料里的观点'
@@ -285,16 +293,19 @@ const isVideo = source => source.source_type?.includes('video');
 const sourceLabel = sourceTypeLabel;
 const sourceDate = source => source.date?.slice(0, 10) || '日期未标明';
 
-function SourceCard({source, selected, onOpen, prefix}) {
+function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
   const member = isMembersOnly(source);
-  return <article id={`${prefix}-source-${source.id}`} className={`source ${member ? 'source-member' : ''} ${selected ? 'selected' : ''}`}>
+  const editions = editionLinks(result, source);
+  const attributed = sourceAttributionLabel(source);
+  const reason = sourceReason(source);
+  return <article id={`${prefix}-source-${source.id}`} className={`source ${candidate ? 'candidate' : ''} ${member ? 'source-member' : ''} ${selected ? 'selected' : ''}`}>
     <div className="source-meta">
       <span className={`source-num ${member ? 'member' : ''}`}>{source.id.slice(1)}</span>
       <span className={member ? 'member-video-badge' : undefined}>{sourceLabel(source)}</span>
       <time>{sourceDate(source)}</time>
     </div>
     <a className="source-title" href={source.url} target="_blank" rel="noreferrer" onClick={() => trackSource(source.url)}>{source.title}<Ext/></a>
-    {sourceAttributionLabel(source) && <p className="source-reason">{sourceAttributionLabel(source)}</p>}
+    {attributed && <p className="source-reason">{attributed}</p>}
     {member && <p className="source-access-note">{sourceAccessNote(source)}</p>}
     {member && <div className="source-access-links">
       {source.text_access === 'public' && source.public_copy_url && <a className="public-copy" href={source.public_copy_url} target="_blank" rel="noopener noreferrer">阅读公开文字稿<Ext/></a>}
@@ -304,17 +315,24 @@ function SourceCard({source, selected, onOpen, prefix}) {
       <a href={memberJoinUrl([source])} target="_blank" rel="noopener noreferrer">加入 YouTube 频道会员<Ext/></a>
       <span>与 Founding Member 的提问次数无关</span>
     </p>}
-    {source.timecode && <a className="source-time" href={source.url} target="_blank" rel="noreferrer" onClick={() => trackSource(source.url)}>从 {source.timecode} 开始看</a>}
-    {source.reason && <p className="source-reason">{source.reason}</p>}
+    {source.timecode && <a className="source-time" href={source.url} target="_blank" rel="noreferrer" onClick={() => trackSource(source.url)}>{source.timecode}</a>}
+    {editions.length > 0 && <p className="source-editions">同一作品{editions.map(link =>
+      <a key={link.url} className="inline-link" href={link.url} title={link.title} target="_blank" rel="noreferrer" onClick={() => trackSource(link.url)}>{link.platform}<Ext/></a>)}</p>}
+    {reason && <p className="source-reason">{reason}</p>}
     <details onToggle={event => { if (event.currentTarget.open) onOpen?.(source.id); }}>
       {/* A shared answer's page carries no excerpts (pages search engines read never do): its note only. */}
-      <summary>{source.excerpt ? '看片段' : '看说明'}<Chev/></summary>
+      <summary>{source.excerpt ? '看片段' : '看说明'}<Chev/>{source.excerpt && <span className="excerpt-preview" aria-hidden="true">{source.excerpt}</span>}</summary>
       {source.excerpt && <p className="excerpt">{source.excerpt}</p>}
       <p className="attribution">{source.author && `${source.author} · `}{source.attribution_note}</p>
       {transcriptQualityNote(source) && <p className="source-quality-note">{transcriptQualityNote(source)}</p>}
       {source.public_copy_url && !(isMembersOnly(source) && source.text_access === 'public') && <a className="public-copy" href={source.public_copy_url} target="_blank" rel="noreferrer">阅读公开资料副本<Ext/></a>}
     </details>
   </article>;
+}
+
+function revealSource(element) {
+  element?.closest('details:not([open])')?.setAttribute('open', '');
+  element?.querySelector('details')?.setAttribute('open', '');
 }
 
 function Markdown({text, sources, onSelect}) {
@@ -355,7 +373,7 @@ function Working({message, elapsed, other, onStop, onSelect, onReport, onOther})
   return <section className="working" aria-label="回答进度">
     <div className="working-top">
       <LoaderCircle size={18} className="spin" aria-hidden="true"/>
-      <p role="status">{message.progress?.message || '正在查找相关公开材料…'}</p>
+      <p role="status">{message.progress?.message || '正在连接服务…'}</p>
       <button type="button" className="ghost-button" onClick={onReport}>{REPORT_COPY.zh.button}</button>
       <button type="button" className="ghost-button" onClick={onStop}>停止</button>
     </div>
@@ -377,7 +395,7 @@ function Working({message, elapsed, other, onStop, onSelect, onReport, onOther})
     <AnswerMapPanel message={message} live onSelect={onSelect} onOpen={source => trackSource(source.url)}/>
     <p className="working-note">
       <span>{message.model} · 已用{elapsed}秒</span>
-      <span>{!message.lastActivity ? (elapsed >= 5 ? '问答服务闲置时会休眠，正在唤醒，通常十几秒…' : '正在连接服务…') : stale ? '有一会儿没收到新进展了，还在等。' : candidates.length ? '回答还在整理，可以先读找到的材料。' : '找到材料后，会先在这里给你看。'}</span>
+      <span>{stale ? '有一会儿没收到新进展了，还在等。' : candidates.length ? '回答还在整理，可以先读找到的材料。' : '找到材料后，会先在这里给你看。'}</span>
     </p>
     {elapsed >= 30 && <p className="working-note">这次整理得久一些。可以先读原文；停止也会保留问题和已找到的材料。</p>}
     {message.approach && <div className="approach">
@@ -391,18 +409,13 @@ function Working({message, elapsed, other, onStop, onSelect, onReport, onOther})
 }
 
 function Candidates({sources, turnId, onSelect}) {
+  const card = source => <SourceCard key={`${source.id}-${source.url}`} source={source} candidate prefix={`turn-${turnId}`} onOpen={onSelect}/>;
   return <div className="candidates">
     <div className="candidates-head"><h3>已找到的材料</h3><span>候选，不一定都会用上</span></div>
-    {sources.slice(0, 2).map(source => <article className="candidate" key={`${source.id}-${source.url}`}>
-      {isMembersOnly(source) && <span className="member-video-badge">{sourceLabel(source)}</span>}
-      <a href={source.url} target="_blank" rel="noreferrer" onClick={() => trackSource(source.url)}>{source.title}<Ext/></a>
-      <time>{sourceDate(source)}</time>
-      {isMembersOnly(source) && <p className="source-access-note">{sourceAccessNote(source)}</p>}
-      <p>{source.excerpt?.slice(0, 150)}{source.excerpt?.length > 150 ? '…' : ''}</p>
-    </article>)}
+    {sources.slice(0, 2).map(card)}
     {sources.length > 2 && <details className="candidates-all">
       <summary>看全部{sources.length}份候选材料<Chev/></summary>
-      {sources.map(source => <SourceCard key={`${source.id}-${source.url}`} source={source} prefix={`turn-${turnId}`} onOpen={id => onSelect(id)}/>)}
+      {sources.slice(2).map(card)}
     </details>}
   </div>;
 }
@@ -817,7 +830,7 @@ function App() {
   const [question, setQuestion] = useState('');
   const [personal, setPersonal] = useState(false);
   const [editingSituation, setEditingSituation] = useState(false);
-  const [background, setBackground] = useState({goal: '', facts: '', tried: ''});
+  const [background, setBackground] = useState(EMPTY_BACKGROUND);
   const [messages, setMessages] = useState(SHARED_TURNS);
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -1000,6 +1013,18 @@ function App() {
   // The count comes from Builder, which sleeps when idle: say so while it wakes.
   const [accountWaking, setAccountWaking] = useState(false);
   const input = useRef(null), abort = useRef(null), loginCleanup = useRef(null);
+  const questionFrom = useRef('typed');
+  // A home handoff is a single permission for exactly that question on this page. Cancel it
+  // synchronously on edits and actions, even if the person later undoes the change.
+  const pendingHome = useRef(null);
+  const cancelHome = () => { pendingHome.current = null; };
+  const cancelOnAction = event => { if (event.target.closest('a, button, select, summary')) cancelHome(); };
+  const resetComposer = () => {
+    cancelHome();
+    questionFrom.current = 'typed';
+    setQuestion(''); setMode('ask'); setPersonal(false); setBackground(EMPTY_BACKGROUND); setEditingSituation(false);
+    setSelected(''); setSourceTurn(null); setError(''); setAsking(null); setArrived(null);
+  };
   // Back and Forward (2026-10-14, the owner: after 问问立正 at the top left there was no way back).
   // A conversation and the start page are each a page of their own in the tab's history: asking from
   // the start, opening a question from 我的提问, 新问题 and 问问立正 each add one, and Back and
@@ -1012,8 +1037,13 @@ function App() {
   const messagesNow = useRef(messages);
   messagesNow.current = messages;
   const leavePage = () => {
+    cancelHome();
     const stopping = !!abort.current;
-    if (stopping) abort.current.abort();
+    if (stopping) {
+      abort.current.abort();
+      abort.current = null;
+      setBusy(false);
+    }
     pages.current.set(pageKey.current, {
       scrollY: window.scrollY,
       messages: messagesNow.current.map(m => (stopping && !m.result && !m.error ? {...m, error: MESSAGES.stopped, errorCode: 'stopped'} : m)),
@@ -1030,6 +1060,7 @@ function App() {
     window.history.scrollRestoration = 'manual';
     window.history.replaceState({...window.history.state, ask: {key: pageKey.current, view: SHARED ? 'thread' : 'start'}}, '');
     const onPop = event => {
+      cancelHome();
       const page = event.state?.ask;
       if (!page) return;   // an entry the page did not make
       leavePage();
@@ -1038,22 +1069,25 @@ function App() {
       // A conversation this tab no longer holds (the page was reloaded since): its own address loads it.
       if (page.view === 'thread' && !saved?.messages.length && /^\/[sq]\//.test(location.pathname)) { location.reload(); return; }
       setMessages(page.view === 'thread' ? saved?.messages || [] : []);
-      setHistoryOpen(false); setAbout(null); setSelected(''); setSourceTurn(null); setError(''); setEditingSituation(false);
+      resetComposer();
+      setHistoryOpen(false); setAbout(null); setReporting(null);
       conversationId.current = page.view === 'thread' ? saved?.conversation ?? null : null;
       threadKey.current = page.view === 'thread' ? saved?.thread ?? null : null;
       requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, saved?.scrollY || 0)));
     };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    window.addEventListener('hashchange', cancelHome);
+    window.addEventListener('pagehide', cancelHome);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('hashchange', cancelHome);
+      window.removeEventListener('pagehide', cancelHome);
+    };
   }, []);
   // The conversation on screen, as Builder knows it (its follow-ups go on the same page), and as
   // 我的提问 keeps it (history.js): its asker's own shared page goes on where it was.
   const conversationId = useRef(SHARED_OWN?.conversation_id ?? null);
   const threadKey = useRef(SHARED_OWN?.id ?? null);
-  // How the question box was last filled, counted with each question: typed, example, card, followup or clarify.
-  const questionFrom = useRef('typed');
-  // A question from the homepage's box, sent once this page can send (src/home-question.js).
-  const sendHome = useRef(false);
   const metadataAbort = useRef(null);
   // The page loads from lizheng.ai at once, but the settings come from Builder, which sleeps when
   // idle and takes up to half a minute to wake: say so while it wakes, and keep asking.
@@ -1137,7 +1171,7 @@ function App() {
       if (!draft && home) {
         setQuestion(home.question); questionFrom.current = 'home';
         setMode(home.mode);
-        sendHome.current = home.send;
+        if (home.send && !params.has('q') && !SHARED) pendingHome.current = home;
       }
       history.replaceState(history.state, '', location.pathname + location.search);
     }
@@ -1260,7 +1294,7 @@ function App() {
   const latestWithSources = messages.find(m => m.id === sourceTurn) || (busy ? messages.at(-1) : messages.filter(m => m.result || m.previewSources?.length).at(-1));
   const railSources = latestWithSources?.result?.sources || latestWithSources?.previewSources || [];
   const provisional = !!latestWithSources && !latestWithSources.result;
-  const sourcesOnly = latestWithSources?.result?.status === 'sources-only';
+  const sourcesOnly = latestWithSources?.result?.status !== 'answered';
 
   const selectSource = (id, turnId) => {
     setSourceTurn(turnId);
@@ -1269,11 +1303,12 @@ function App() {
       const rail = document.getElementById(`rail-source-${id}`);
       const inline = document.getElementById(`turn-${turnId}-source-${id}`);
       if (rail?.getClientRects().length) {
+        revealSource(rail);
         const box = rail.closest('.rail');
         box?.scrollTo({top: rail.offsetTop - box.clientHeight / 2 + rail.clientHeight / 2, behavior: scrollBehavior()});
         return;
       }
-      inline?.closest('details:not([open])')?.setAttribute('open', '');
+      revealSource(inline);
       inline?.scrollIntoView({behavior: scrollBehavior(), block: 'center'});
     });
   };
@@ -1283,9 +1318,25 @@ function App() {
   });
   // Starters carry their intent; follow-ups stay in the current mode.
   const prefill = (value, nextIntent, from = 'followup') => {
+    cancelHome();
     if (nextIntent) { setMode(nextIntent === 'find' ? 'find' : 'ask'); setPersonal(nextIntent === 'apply'); }
     questionFrom.current = from;
     setQuestion(value); setError(''); focusInput();
+  };
+  const promptSituation = (prompt, original) => {
+    cancelHome();
+    setMode('ask'); setPersonal(true); setEditingSituation(true);
+    if (original) {
+      setQuestion(original);
+      questionFrom.current = 'clarify';
+    }
+    setBackground(prev => {
+      const line = `${prompt}：`;
+      const facts = prev.facts ? `${prev.facts}\n${line}` : line;
+      if (prev.facts.split('\n').some(row => row.startsWith(line)) || facts.length > FACTS_MAX) return prev;
+      return {...prev, facts};
+    });
+    requestAnimationFrame(() => document.getElementById('context-facts')?.focus());
   };
   const toggleCard = (card, from = view, nested = false, head = null) => {
     const [shown, show] = nested ? [openNested, setOpenNested] : [openCard, setOpenCard];
@@ -1384,15 +1435,13 @@ function App() {
     setCardSource(`${prefix}:${id}`);
     requestAnimationFrame(() => {
       const target = document.getElementById(`${prefix}-source-${id}`);
-      target?.closest('details:not([open])')?.setAttribute('open', '');
+      revealSource(target);
       target?.scrollIntoView({behavior: scrollBehavior(), block: 'center'});
     });
   };
   const startOver = () => {
     if (messages.length) enterPage('start');
-    setMessages([]); setQuestion(''); setBackground({goal: '', facts: '', tried: ''}); setPersonal(false); setEditingSituation(false);
-    questionFrom.current = 'typed';
-    setSelected(''); setSourceTurn(null); setError('');
+    setMessages([]); resetComposer();
     conversationId.current = null; threadKey.current = null;
     window.scrollTo({top: 0, behavior: scrollBehavior()});
   };
@@ -1418,7 +1467,7 @@ function App() {
     setMessages(item.turns.map((turn, index) => ({id: Number(turn.id) || Date.parse(turn.asked_at) + index, question: turn.question,
       intent: turn.intent, context: '', personal: turn.personal, model: turn.model, result: turn.result, askedAt: turn.asked_at,
       ...(turn.shared ? {shared: true, followUp: index > 0} : {})})));
-    setQuestion(''); setError(''); setSelected(''); setSourceTurn(null); setEditingSituation(false);
+    resetComposer();
     conversationId.current = item.conversation_id ?? null;
     threadKey.current = item.id;
     track('Ask History Open', {surface: SURFACE});
@@ -1436,6 +1485,7 @@ function App() {
 
   async function submit(event, retry) {
     event?.preventDefault();
+    cancelHome();
     if (abort.current || !storageReady || (!retry && !question.trim())) return;
     const scope = consentScope(meta);
     if (IN_APP && (!answerService(meta?.model) || (consented.current !== scope && (revokedConsent.current || !readConsent(scope))))) { setAsking({retry}); return; }
@@ -1455,7 +1505,7 @@ function App() {
     const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 110000);
     if (!messages.length) enterPage('thread');
     abort.current = controller;
-    setMessages(prev => [...prev.filter(m => m.id !== id), {id, question: payload.question, intent: payload.intent, context: payload.context, request: payload, previewSources: retry?.previewSources || [], model: meta?.model || 'AI', progress: {stage: 'retrieving', message: '正在查找相关公开材料…'}}]);
+    setMessages(prev => [...prev.filter(m => m.id !== id), {id, question: payload.question, intent: payload.intent, context: payload.context, request: payload, previewSources: retry?.previewSources || [], model: meta?.model || 'AI'}]);
     setQuestion(prev => (!retry || prev.trim() === payload.question ? '' : prev));
     setBusy(true); setError(''); setSelected(''); setSourceTurn(null); setEditingSituation(false); setArrived(null);
     requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({behavior: scrollBehavior(), block: 'start'}));
@@ -1490,7 +1540,7 @@ function App() {
       }
       if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) throw failure('invalid_stream', MESSAGES.stream);
       const reader = response.body.getReader(), decoder = new TextDecoder();
-      let buffer = '', received = false, lastActivity = 0;
+      let buffer = '', received = false;
       const process = frame => {
         let name = 'message';
         const data = [];
@@ -1502,10 +1552,14 @@ function App() {
         let value;
         try { value = JSON.parse(data.join('\n')); } catch { throw failure('invalid_stream', MESSAGES.stream); }
         if (controller.signal.aborted) return;
-        if (name === 'progress') update(afterProgress(value));
+        // Relay heartbeats and quota updates carry no evidence of answer progress.
+        if (['progress', 'partial', 'approach', 'sources'].includes(name)) update({lastActivity: Date.now()});
+        // Both a new search and the final answer may reuse a number for another source.
+        if (name === 'sources' || name === 'result') setSourceTurn(turn => turn === id ? null : turn);
+        if (name === 'progress') update(m => afterProgress(value, m));
         else if (name === 'partial') update(m => afterPartial(m, value));
         else if (name === 'approach') update({approach: value});
-        else if (name === 'sources') update({previewSources: value.sources || [], ...(value.candidates ? {mapCandidates: value.candidates} : {})});
+        else if (name === 'sources') update({previewSources: value.sources || [], mapCandidates: value.candidates || []});
         else if (name === 'quota') seeQuota(value);
         else if (name === 'result') {
           received = true;
@@ -1520,7 +1574,6 @@ function App() {
       try {
         while (!received) {
           const {done, value} = await reader.read();
-          if (value?.length && Date.now() - lastActivity >= 1000) { lastActivity = Date.now(); update({lastActivity}); }
           buffer += decoder.decode(value, {stream: !done});
           if (buffer.length > 512000) throw failure('invalid_stream', MESSAGES.stream);
           let boundary;
@@ -1537,6 +1590,8 @@ function App() {
         reader.releaseLock();
       }
     } catch (err) {
+      // Back/Forward stopped this request. Never restore its input or error in a different page.
+      if (abort.current !== controller) return;
       const message = timedOut || err.code === 'relay_timeout' ? MESSAGES.timeout
         : controller.signal.aborted ? MESSAGES.stopped
         : err instanceof TypeError ? MESSAGES.lost
@@ -1708,19 +1763,27 @@ function App() {
   const outOfQuota = account?.enabled && !account.unavailable && !account.founding && account.remaining === 0;
   // The homepage's question goes as soon as 提问 could be pressed; once, and not after it was changed.
   useEffect(() => {
-    if (!sendHome.current || busy || !storageReady || outOfQuota || !question.trim()) return;
-    sendHome.current = false;
+    const home = pendingHome.current;
+    if (!home || busy || !storageReady || outOfQuota) return;
+    if (conversation || questionFrom.current !== 'home' || question !== home.question || mode !== home.mode
+      || personal || filled.length || input.current?.value !== home.question) return cancelHome();
     submit();
   });
   const composer = <div className="composer-area" id="ask-lizheng">
     <form className={`composer ${busy ? 'is-busy' : ''}`} onSubmit={submit} aria-busy={busy}>
       <div className="modes" role="group" aria-label="这次想怎样问">
-        {MODES.map(m => <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => { sendHome.current = false; setMode(m.id); }}>{m.label}</button>)}
+        {MODES.map(m => <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</button>)}
       </div>
-      {!conversation && <p className="mode-hint">{hint}</p>}
+      {!conversation && <>
+        <p className="mode-hint">{hint}</p>
+        <button type="button" className="mode-example" onClick={() => prefill(MODE_EXAMPLES[intent], intent, 'example')}>
+          <span>{MODE_EXAMPLES[intent]}</span><span aria-hidden="true">↘</span>
+          <span className="sr-only">点一下放进输入框，改好再发</span>
+        </button>
+      </>}
       <label className="sr-only" htmlFor="question">你的问题</label>
       <textarea id="question" ref={input} maxLength={2000} value={question} rows={conversation ? 1 : 3}
-        onChange={event => { sendHome.current = false; setQuestion(event.target.value); if (!event.target.value.trim()) questionFrom.current = 'typed'; }} placeholder={conversation ? (mode === 'find' ? '还想读哪方面的？' : '接着问，或者换一个问题') : placeholder}
+        onChange={event => { setQuestion(event.target.value); if (!event.target.value.trim() || questionFrom.current === 'home') questionFrom.current = 'typed'; }} placeholder={conversation ? (mode === 'find' ? '还想读哪方面的？' : '接着问，或者换一个问题') : placeholder}
         onKeyDown={event => {
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
         }}/>
@@ -1808,7 +1871,8 @@ function App() {
         onClick={() => track('Ask Discovery All', {surface: SURFACE})}>看全部问题<Ext/></a>)}
   </section>;
 
-  return <div className={`app ${conversation ? 'in-conversation' : ''}`}>
+  return <div className={`app ${conversation ? 'in-conversation' : ''}`}
+    onPointerDownCapture={cancelOnAction} onClickCapture={cancelOnAction} onInputCapture={cancelHome} onCompositionStartCapture={cancelHome}>
     <a className="skip-link" href="#main-content">跳到提问与回答</a>
     <header className="header">
       <div className="header-inner">
@@ -1916,17 +1980,12 @@ function App() {
                   {(m.result.sections || []).map((section, i) => <SectionBlock key={i} section={section} sources={sources} onSelect={select} personal={m.shared && m.personal ? 'asker' : !!(m.context || m.personal)}/>)}
                   {m.result.clarifying_questions?.length > 0 && <div className="clarify">
                     <p>再补充一点，回答会更贴合你</p>
-                    {m.result.clarifying_questions.map(item => <button type="button" key={item} onClick={() => {
-                      setMode('ask'); setQuestion(m.question); setPersonal(true); setEditingSituation(true);
-                      questionFrom.current = 'clarify';
-                      setBackground(prev => ({...prev, facts: prev.facts ? `${prev.facts}\n${item}：` : `${item}：`}));
-                      requestAnimationFrame(() => document.getElementById('context-facts')?.focus());
-                    }}>{item}</button>)}
+                    {m.result.clarifying_questions.map(item => <button type="button" key={item} onClick={() => promptSituation(item, m.question)}>{item}</button>)}
                   </div>}
                   {m.result.limitations && <Limits text={m.result.limitations} sources={sources} onSelect={select}/>}
                   {sources.length > 0 && <details className="inline-sources" open>
                     <summary>回到{sources.length}份原文<Chev/></summary>
-                    <div>{sources.map(source => <SourceCard key={source.id} source={source} prefix={`turn-${m.id}`} selected={sourceTurn === m.id && selected === source.id} onOpen={id => { setSelected(id); setSourceTurn(m.id); }}/>)}</div>
+                    <div>{sources.map(source => <SourceCard key={source.id} source={source} result={m.result} prefix={`turn-${m.id}`} selected={sourceTurn === m.id && selected === source.id} onOpen={id => { setSelected(id); setSourceTurn(m.id); }}/>)}</div>
                   </details>}
                   {m.result.status === 'answered' && <div id={`share-${m.id}`}><ShareBar state={shares[m.id]}
                     label={!sharing ? SHARE.save : answeredCount > 1 ? SHARE.conversation : SHARE.label}
@@ -1940,6 +1999,10 @@ function App() {
                   {last && m.result.followups?.length > 0 && <div className="followups">
                     <p>可以接着问<span>点一下放进输入框，改好再发</span></p>
                     {m.result.followups.map(item => <button type="button" key={item} onClick={() => prefill(item)}>{item}</button>)}
+                  </div>}
+                  {last && !m.shared && answeredCount === 1 && m.result.status === 'answered' && <div className="situation-prompts">
+                    <p>如果方便，可以再补充一点</p>
+                    {SITUATION_PROMPTS.map(item => <button type="button" key={item} onClick={() => promptSituation(item)}>{item}</button>)}
                   </div>}
                 </div>}
                 {m.error && (m.errorCode === 'quota_exhausted'
@@ -1968,7 +2031,8 @@ function App() {
             <h2>{provisional ? '已找到的材料' : sourcesOnly ? '找到的原文' : '出处'}</h2>
             <p>{provisional ? (busy && latestWithSources === messages.at(-1) ? '候选材料，回答还在整理。' : '检索到的材料，可以先读原文。') : sourcesOnly ? `共${railSources.length}份，点开阅读。` : `回答用到的${railSources.length}份原文，点开核对。`}</p>
           </div>
-          {railSources.map(source => <SourceCard key={`${source.id}-${source.url}`} source={source} prefix="rail" selected={selected === source.id} onOpen={setSelected}/>)}
+          {railSources.map(source => <SourceCard key={`${latestWithSources.id}-${source.id}-${source.url}`} source={source} result={latestWithSources.result}
+            prefix="rail" selected={sourceTurn === latestWithSources.id && selected === source.id} onOpen={id => { setSelected(id); setSourceTurn(latestWithSources.id); }}/>)}
           <a className="rail-foot" href={LINKS.community} target="_blank" rel="noreferrer" onClick={() => track('Ask Community Click', {surface: SURFACE, location: 'rail'})}>去社区接着聊<Ext/></a>
         </aside>}
       </div>

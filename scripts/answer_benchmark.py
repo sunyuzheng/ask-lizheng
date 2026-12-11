@@ -254,7 +254,7 @@ async def generate(args, token: str, client=None) -> dict:
                                          args.output, retry=args.fresh or bool(reusable and args.retry_errors and "error" in cached))
                     passages = value["passages"]
                     kwargs = {}
-                    if case_id not in fact_cases and impl.selection is not None:
+                    if case_id not in fact_cases and not value.get("direct_fact") and impl.selection is not None:
                         deadline = time.monotonic() + impl.answers.ANSWER_BUDGET_SECONDS
                         if reusable and cached.get("actual_input") and getattr(args, "retry_errors", False):
                             wanted = {s["id"] for s in cached["actual_input"]["sources"]}
@@ -433,14 +433,42 @@ def judge_summary(rows: list[dict], criteria: list[str]) -> dict:
                                 for row in values) for values in by_group.values()) for criterion in criteria} if judged else {}}
 
 
+def check_pair(baseline, candidate, compare_models=False):
+    for key in ("fixture_sha256", "context_commit", "query_vector_sha256", "backup_model"):
+        if baseline.get(key) != candidate.get(key):
+            raise ValueError("Answer reports have incompatible " + key)
+    if not compare_models:
+        if baseline["answer_model"] != candidate["answer_model"]:
+            raise ValueError("Answer reports have incompatible answer_model")
+        return
+    # Compare two complete pipelines, including the selector. Its output may
+    # differ, its input and the implementation may not.
+    if (baseline["answer_model"], candidate["answer_model"]) != ("deepseek-v4-flash", "deepseek-v4-pro"):
+        raise ValueError("Expected Flash baseline and Pro candidate")
+    if (baseline.get("backup_model") or not baseline.get("implementation_sha256")
+            or baseline["implementation_sha256"] != candidate.get("implementation_sha256")):
+        raise ValueError("A model comparison requires one implementation without fallback")
+    if not baseline.get("inputs") or baseline["inputs"].keys() != (candidate.get("inputs") or {}).keys():
+        raise ValueError("Missing paired model inputs")
+    for key, original in baseline["inputs"].items():
+        other = candidate["inputs"][key]
+        # Flash streams and Pro does not. Their system prompts differ by the
+        # streaming output order, but the reader message must be identical.
+        if (original["route"] != "generate" or not original["sources"]
+                or not original.get("request") or not original.get("source_snapshots")
+                or not original.get("model_messages", [])[1:]
+                or original["model_messages"][1:] != other.get("model_messages", [])[1:]
+                or any(original[k] != other.get(k) for k in ("route", "request", "sources", "source_snapshots"))):
+            raise ValueError("The pre-selection evidence or request changed")
+
+
 async def judge(args, token: str, client=None) -> dict:
     require_private_output(args.output)
     if not 1 <= args.concurrency <= 8:
         raise ValueError("Use 1-8 concurrent judge calls")
     baseline, candidate = json.loads(args.baseline.read_text()), json.loads(args.candidate.read_text())
-    for key in ("fixture_sha256", "context_commit", "query_vector_sha256", "answer_model", "backup_model"):
-        if baseline.get(key) != candidate.get(key):
-            raise ValueError("Answer reports have incompatible " + key)
+    compare_models = getattr(args, "compare_models", False)
+    check_pair(baseline, candidate, compare_models)
     if evidence.digest(args.fixture.read_bytes()) != baseline["fixture_sha256"]:
         raise ValueError("Judge fixture changed after generation")
     fixture = evidence.load_fixture(args.fixture, ROOT / "data/context")
@@ -463,6 +491,7 @@ async def judge(args, token: str, client=None) -> dict:
               "criteria": list(rubric()), "seed": args.seed, "pairs": [],
               "generation_summaries": {"baseline": baseline["summary"], "candidate": candidate["summary"]},
               "evidence_id_version": 2,
+              "comparison": "model pipelines including evidence selection" if compare_models else "implementation",
               "method": "One blinded paired judge call per case/repeat; public answer IDs mechanically matched to original model excerpts using saved source identities. Unreferenced candidates retain independent U labels. No system prompts or additional body text. Group summaries keep paraphrases together; no aggregate pass score."}
     semaphore = asyncio.Semaphore(args.concurrency)
     stopped = asyncio.Event()
@@ -572,6 +601,7 @@ def main(argv=None):
     judge_parser.add_argument("--baseline", type=Path, required=True)
     judge_parser.add_argument("--candidate", type=Path, required=True)
     judge_parser.add_argument("--output", type=Path, required=True)
+    judge_parser.add_argument("--compare-models", action="store_true", help="Flash vs Pro with identical code, initial evidence and requests")
     judge_parser.add_argument("--seed", default="ask-evidence-v1")
     judge_parser.add_argument("--split", choices=("dev", "holdout"))
     judge_parser.add_argument("--cases", nargs="+")

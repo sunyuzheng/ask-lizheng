@@ -9,8 +9,16 @@ export function afterPartial(turn, partial) {
   return {partial, previewSources: [...new Map([...(turn.previewSources || []), ...(partial.sources || [])].map(source => [source.id, source])).values()]};
 }
 
-// `repairing`: the service found the answer it was writing invalid and is writing it again, so
-// what was shown of it (the summary too) is withdrawn until the repaired one arrives.
-export function afterProgress(progress) {
-  return {progress, ...(progress.stage === 'repairing' ? {partial: undefined} : {})};
+const STEPS = new Map([
+  ['retrieving', '查找原文'], ['matching', '匹配材料'], ['thinking', '整理回答'],
+  ['drafting', '整理回答'], ['checking', '核对出处'], ['repairing', '重新整理'],
+]);
+
+// Only name stages that actually arrived. A retry may revisit an earlier stage.
+// Repair withdraws the summary and sections until the revised draft arrives.
+export function afterProgress(progress, turn = {}) {
+  const label = STEPS.get(progress.stage);
+  const seen = turn.steps || [];
+  const steps = label && label !== seen.at(-1) ? [...seen.slice(-5), label] : seen;
+  return {progress, steps, ...(progress.stage === 'repairing' ? {partial: undefined} : {})};
 }

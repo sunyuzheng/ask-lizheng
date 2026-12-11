@@ -68,7 +68,7 @@ def test_subject_time_and_identity(fact_pack):
     assert ix.factual_lookup("立正现在在 Statsig 做什么").gap
     assert lookup_sources(ix, "我在 Statsig 的职位") is None
     assert lookup_sources(ix, "立正访谈的嘉宾在 Statsig 做什么") is None
-    assert lookup_sources(ix, "AI Builders多久", intent="find") is None
+    assert lookup_sources(ix, "AI Builders多久", intent="find") == [SOURCES[0][-1]]
     assert lookup_sources(ix, "为什么 AI Builders 要这么多久") is None
     assert lookup_sources(ix, "AI BuildersPro 要多久") is None
     history = [{"question": "AI Architect 是什么课", "summary": "用户摘要猜了100小时"}]
@@ -212,7 +212,8 @@ def model_response(prompt):
 
 @pytest.mark.evidence_selection
 @pytest.mark.parametrize("corrupt", [None, "summary", "body", "heading", "followups", "limitations", "source_ids", "omit"])
-def test_public_entrypoint(fact_pack, monkeypatch, corrupt):
+@pytest.mark.parametrize("intent", ["find", "understand"])
+def test_public_entrypoint(fact_pack, monkeypatch, corrupt, intent):
     prompts = []
     monkeypatch.setenv("AI_BUILDER_TOKEN", "offline-test-placeholder")
     monkeypatch.setenv("AI_MODEL", "deepseek-v4-flash")
@@ -242,7 +243,7 @@ def test_public_entrypoint(fact_pack, monkeypatch, corrupt):
         return httpx.Response(200, text=stream, headers={"content-type":"text/event-stream"})
     app = create_app(fact_pack, httpx.MockTransport(provider))
     with TestClient(app) as client:
-        received = events(client.post("/api/ask", json={"question":"AI buidler 与 AI Architect 要多久？"}))
+        received = events(client.post("/api/ask", json={"question":"AI buidler 与 AI Architect 要多久？", "intent":intent}))
     assert not any(kind == "partial" for kind, _ in received)
     assert all("总共80小时" not in str(v) for _, v in received)
     kind, final = received[-1]
@@ -283,6 +284,7 @@ def test_missing_or_ineligible_anchor_never_falls_back_to_old_terms(fact_pack, c
     catalog.write_text(json.dumps(rows))
     ix = lookup_index(fact_pack)
     assert ix.factual_lookup("AI Builders 多久").gap
+    assert ix.factual_lookup("AI Builders 多久，怎么安排？", context="在职", intent="apply").gap
     assert ix.retrieve("AI Builders 多久", intent="understand") == []
     app = create_app(fact_pack, httpx.MockTransport(lambda _: pytest.fail("missing evidence reached the provider")))
     with TestClient(app) as client:
@@ -355,3 +357,45 @@ def test_historical_answer_can_cite_eligible_old_announcement(fact_pack, monkeyp
     with TestClient(app) as client:
         final = events(client.post("/api/ask", json={"question":"8月旧版 Academy 的课程公告当时是怎么说的？"}))[-1][1]
     assert final["status"] == "answered" and final["sources"][0]["url"] == OLD
+
+
+@pytest.mark.parametrize("mode", ["find", "apply", "understand"])
+def test_time_scope_is_independent_of_intent(fact_pack, mode):
+    ix = lookup_index(fact_pack)
+    assert lookup_sources(ix, "AI Builders 多久", intent=mode) == [SOURCES[0][-1]]
+    assert lookup_sources(ix, "当时买过 Agentic AI，现在还有权限吗", intent=mode) == [SOURCES[5][-1]]
+    for text in ("8月旧版 AI Builders 要多久", "帮我找以前讲 AI Builders 要多久的那期视频",
+                 "哪篇文章提到 AI Builders 要多久？", "旧版 Academy 课程公告的终身权益"):
+        assert ix.factual_lookup(text, intent=mode) is None
+        assert ix.factual_lookup(text, intent=mode, supplement=True) is None
+    assert ix.factual_lookup("立正现在在 Statsig 吗", intent=mode).gap
+    assert ix.factual_lookup("新买 Agentic AI 有权限吗", intent=mode).gap
+    with TestClient(create_app(fact_pack)) as client:
+        found = client.get("/api/search", params={"q": "AI Builders 多久", "intent": mode}).json()["sources"]
+        assert [s["url"] for s in found] == [FAQ]
+
+
+@pytest.mark.evidence_selection
+def test_selection_cannot_discard_authoritative_duration_for_old_post(fact_pack):
+    import asyncio
+    from server.evidence_selection import select_evidence
+    ix = lookup_index(fact_pack)
+    q = "AI Builders 要多久，怎么安排？"
+    passages = ix.retrieve(q, intent="apply")
+    old = next(p.source["id"] for p in passages if p.source["url"] == OLD)
+    def provider(req):
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"source_ids": [old]})}}]})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+            return await select_evidence(client, "test", "gpt-5", {"question": q}, passages)
+    assert [p.source["url"] for p in asyncio.run(run())] == [FAQ, OLD]
+
+
+def test_present_question_after_a_historical_premise(fact_pack):
+    ix = lookup_index(fact_pack)
+    for mode in ("understand", "apply", "find"):
+        for q in ("看过八月的公告，现在 AI Builders 要多久？", "我以前看过讲 AI Builders 的视频，现在要学多久？"):
+            assert lookup_sources(ix, q, intent=mode) == [SOURCES[0][-1]]
+        assert ix.factual_lookup("我看过旧公告，现在帮我找以前 AI Builders 那期视频", intent=mode) is None
+    ps = ix.retrieve("我适合学 AI Builders 吗？", intent="apply")
+    assert ps[0].evidence["supplement"] and ps[0].source["url"] == FAQ

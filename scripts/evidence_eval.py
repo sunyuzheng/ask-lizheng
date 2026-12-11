@@ -217,21 +217,29 @@ def prepare_case(impl, index, semantic, case: dict, vector: array) -> dict:
     started = time.perf_counter()
     question, context, history = case["question"], case.get("context", ""), case.get("history", [])
     clarification = impl.answers.attribution_clarification(question, context, history)
-    candidates = semantic._rank(vector) if not clarification else []
-    passages = index.retrieve(question, context, history, 12, candidates, intent=case["intent"]) if not clarification else []
+    lookup = (index.factual_lookup(question, context, history, intent=case["intent"])
+              if not clarification and hasattr(index, "factual_lookup") else None)
+    candidates = semantic._rank(vector) if not clarification and lookup is None else []
+    passages = [] if clarification else (lookup.passages if lookup is not None else
+                                          index.retrieve(question, context, history, 12, candidates, intent=case["intent"]))
     cards, result, route = [], clarification, "clarify" if clarification else "generate"
     if not clarification:
         named = index.participant_entities(index.retrieval_query(question, history)) if case["intent"] == "find" else set()
         if named:
             result = impl.answers.guest_reading_result(passages, sorted(index.entity_label(person) for person in named))
             route = "find-person"
+        elif lookup is not None and lookup.gap:
+            reason = "当前一手资料不足以完整回答这个问题。"
+            result = impl.answers.sources_only(passages, reason) if passages else impl.answers.unsupported_result([])
+            result["limitations"] = reason
+            route = "fact-gap"
         elif not any(not passage.discovery for passage in passages):
             result = (impl.answers.sources_only(passages, "找到这些节目，可以打开节目或原稿继续阅读。", "find")
                       if passages else impl.answers.unsupported_result(passages))
             route = "sources-only"
-        else:
+        elif lookup is None:
             cards = index.reasoning_bundle(question, context, history, passages, candidates)
-    return {"passages": passages, "cards": cards, "result": result, "route": route,
+    return {"passages": passages, "cards": cards, "result": result, "route": route, "direct_fact": lookup is not None,
             "retrieval_ms": round((time.perf_counter() - started) * 1000, 3)}
 
 

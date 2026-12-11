@@ -56,21 +56,35 @@ def test_live_settings_must_match_the_repository(meta, same):
     assert updater.same_settings(meta, SETTINGS) is same
 
 
-def test_wait_live_needs_the_release_and_both_indexes(monkeypatch):
-    answers = iter([{"context_release": "old"}, updater.UpdateError("asleep"),
-                    {"context_release": "new", "semantic_ready": False, "model_ready": True},
-                    {"context_release": "new", "semantic_ready": True, "model_ready": True}])
+@pytest.mark.parametrize("bad", [
+    {"context_commit": OLD}, {"context_release": "old"}, {"semantic_ready": False}, {"model_ready": False},
+    {"answer_engine_sha256": "a" * 64}, {"model": "another-model"}, {"reasoning_effort": "unexpected"},
+    {"ops_logging": {"enabled": False}},
+])
+def test_wait_live_checks_actual_engine_and_release(monkeypatch, bad):
+    engine = {"answer_engine_sha256": "b" * 64, "reasoning_effort": "low"}
+    monkeypatch.setattr(updater, "expected_engine", lambda model: engine)
+    live = {**LIVE, **engine, "context_release": "new", "context_commit": NEW,
+            "semantic_ready": True, "model_ready": True}
+    wrong = {**live, **bad}
+    monkeypatch.setattr(updater, "live_meta", lambda: wrong)
+    with pytest.raises(updater.UpdateError):
+        updater.wait_live("new", commit=NEW, settings=SETTINGS, timeout=0)
+    answers = iter([updater.UpdateError("asleep"), wrong, live])
     def meta():
         answer = next(answers)
         if isinstance(answer, Exception):
             raise answer
         return answer
     monkeypatch.setattr(updater, "live_meta", meta)
-    monkeypatch.setattr(updater.time, "sleep", lambda seconds: None)
-    assert updater.wait_live("new", timeout=60, interval=0)["semantic_ready"] is True
-    monkeypatch.setattr(updater, "live_meta", lambda: {"context_release": "old"})
-    with pytest.raises(updater.UpdateError):
-        updater.wait_live("new", timeout=0, interval=0)
+    assert updater.wait_live("new", commit=NEW, settings=SETTINGS, interval=0) is live
+
+
+def test_expected_identity_is_the_engine_loaded_by_the_service():
+    from server.answer_contract import engine_fingerprint
+    from server.answers import model_options
+    assert updater.expected_engine(SETTINGS["model"]) == {
+        "answer_engine_sha256": engine_fingerprint(), "reasoning_effort": model_options(SETTINGS["model"]).get("reasoning_effort")}
 
 
 class Deployer:

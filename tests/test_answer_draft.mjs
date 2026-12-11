@@ -3,9 +3,18 @@ import assert from 'node:assert/strict';
 import {afterPartial, afterProgress} from '../src/answer-draft.js';
 
 // A turn as the page holds it, taking the answer service's events in order.
-const take = (turn, [name, value]) => ({...turn, ...(name === 'partial' ? afterPartial(turn, value) : afterProgress(value))});
+const take = (turn, [name, value]) => ({...turn, ...(name === 'partial' ? afterPartial(turn, value) : afterProgress(value, turn))});
 const source = (id, extra = {}) => ({id, title: `材料${id}`, url: `https://example.com/${id}`, ...extra});
 const section = {heading: '先核对条件', body: '比较目标与实际结果。[S2]', source_ids: ['S2'], kind: 'synthesis'};
+
+test('the stage trail never assumes a skipped phase and follows repair back into drafting', () => {
+  let turn = {};
+  for (const stage of ['retrieving', 'thinking', 'drafting', 'repairing', 'drafting']) {
+    turn = take(turn, ['progress', {stage}]);
+  }
+  assert.deepEqual(turn.steps, ['查找原文', '整理回答', '重新整理', '整理回答']);
+  assert.equal(turn.progress.stage, 'drafting');
+});
 
 test('the summary shows first, then its sections; each partial is the whole draft so far', () => {
   let turn = {previewSources: [source('S1'), source('S2')]};

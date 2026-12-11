@@ -28,6 +28,28 @@ export function transcriptQualityNote(source) {
     : source?.transcript_quality === 'ai-text-reviewed' ? '经AI文字校对及改动复核，未逐句听校。'
     : source?.transcript_quality === 'source-unverified' ? '文字稿来源尚未核实。' : '';
 }
+// The retrieval service uses this when it has no specific reason for choosing this source.
+export function sourceReason(source) {
+  const reason = typeof source.reason === 'string' ? source.reason.trim() : '';
+  return reason === '可回到原文核对这部分判断' ? '' : reason;
+}
+
+// Only final-result IDs may be joined to editions in that same payload. Candidate IDs
+// can refer to completely different material. Nothing is inferred from a title or a host.
+export function editionLinks(result, source) {
+  const links = result?.editions?.[source.id];
+  if (!Array.isArray(links) || !result.sources?.includes(source)) return [];
+  const seen = new Set([source.url]);
+  return links.filter(link => {
+    if (typeof link?.platform !== 'string' || !link.platform.trim() || typeof link.url !== 'string' || seen.has(link.url)) return false;
+    try {
+      const url = new URL(link.url);
+      if (url.protocol !== 'https:' || url.username || url.password) return false;
+    } catch { return false; }
+    seen.add(link.url);
+    return true;
+  });
+}
 export function memberVideoUrl(source) {
   if (!isMemberVideo(source) || source.membership_platform !== 'youtube') return null;
   try {
