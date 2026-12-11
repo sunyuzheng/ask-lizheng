@@ -39,6 +39,7 @@ export async function checkDrafts({browser, url, check, shot, meta}) {
     ['situation on and off', async page => { await page.click('.personal-toggle'); await page.click('.personal-toggle'); }],
     ['different mode', page => page.click('.modes button:last-child')],
     ['example', page => page.click('.mode-example')],
+    ['shuffle', page => page.click('.next-example')],
     ['another question', async page => { await page.locator('.qcard-head').first().click(); await page.getByRole('button', {name: '问个类似的'}).click(); }],
     ['navigation', page => page.click('.brand')],
     ['fragment navigation', page => page.evaluate(() => { location.hash = 'recent'; })],
@@ -64,12 +65,54 @@ export async function checkDrafts({browser, url, check, shot, meta}) {
   const clean = async () => !await page.inputValue('#question') && !await page.locator('#context-facts,.situation-line').count()
     && await page.getAttribute('.personal-toggle', 'aria-pressed') === 'false';
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  for (const [width, height] of [[320, 660], [375, 667], [1366, 768]]) {
+    await page.setViewportSize({width, height});
+    const visible = await page.evaluate(() => ['.identity', '.send', '.notice'].every(selector => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    }));
+    check(`${width}: public notice and send button visible before scrolling`, visible && await fits());
+  }
+  await page.setViewportSize({width: 360, height: 800});
+  await page.fill('#question', 'Draft to keep');
+  const example = () => page.locator('.mode-example span').first().textContent();
+  const first = await example();
+  await page.click('.next-example');
+  const second = await example();
+  check('changing the suggested question leaves the draft alone', first !== second
+    && await page.inputValue('#question') === 'Draft to keep' && !requests.length);
+  await page.click('.mode-example');
+  check('choosing a suggestion with an unsent question keeps the original and blocks accidental submission',
+    await page.inputValue('#question') === 'Draft to keep' && await page.isDisabled('button.send') && !requests.length);
+  await page.press('#question', 'Control+Enter');
+  await page.click('#keep-question');
+  await page.waitForSelector('#question:focus');
+  check('keeping a draft returns to the input', await page.inputValue('#question') === 'Draft to keep'
+    && await page.locator('#question:focus').count() === 1 && !requests.length);
+  await page.click('.mode-example');
+  await page.getByRole('button', {name: '换成这句'}).click();
+  check('confirmed replacement fills only', await page.inputValue('#question') === second && !requests.length);
+  await page.fill('#question', 'Draft after reading');
+  await page.locator('.qcard-head').first().click();
+  await page.getByRole('button', {name: '问个类似的'}).click();
+  await page.waitForSelector('#keep-question:focus');
+  await page.click('#keep-question');
+  await page.waitForSelector('#question:focus');
+  check('a question in the feed cannot silently replace the draft', await page.inputValue('#question') === 'Draft after reading' && !requests.length);
+  await page.fill('#question','');
+  for (let i=0; i<5 && await example() !== first; ++i) await page.click('.next-example');
   for (const [name, change, expected] of [
     ['understand', null, '数据科学家'],
     ['find', '.modes button:last-child', '几百个 AI 任务'],
     ['apply', '.personal-toggle', '35 岁'],
   ]) {
     if (change) await page.click(change);
+    await page.fill('#question', '');
+    const initial = await example();
+    await page.click('.next-example');
+    check(`${name}: the next suggestion stays in this mode and does not fill the input`, initial !== await example()
+      && !await page.inputValue('#question') && !requests.length);
+    for (let i=0; i<5 && await example() !== initial; ++i) await page.click('.next-example');
     await page.click('.mode-example');
     check(`${name}: a relevant, editable example with no post or horizontal scrolling`,
       !requests.length && (await page.inputValue('#question')).includes(expected) && await fits());

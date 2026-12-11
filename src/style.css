@@ -388,7 +388,7 @@ main {
 .stage-inner {
   max-width: calc(var(--wrap) + 2 * var(--gut));
   margin: 0 auto;
-  padding: clamp(56px, 9vw, 120px) var(--gut) clamp(52px, 7vw, 96px);
+  padding: clamp(36px, 6svh, 76px) var(--gut) clamp(52px, 7vw, 96px);
 }
 
 .hero {
@@ -397,7 +397,7 @@ main {
 
 .hero h1 {
   font-family: var(--serif);
-  font-size: clamp(46px, 7.6vw, 108px);
+  font-size: clamp(54px, min(7vw, 10.4svh), 100px);
   font-weight: 900;
   line-height: 1.06;
   letter-spacing: -0.01em;
@@ -407,7 +407,7 @@ main {
 
 .intro {
   max-width: 36em;
-  margin-top: clamp(22px, 2.6vw, 34px);
+  margin-top: clamp(16px, 2.2svh, 28px);
   font-size: clamp(16px, 1.45vw, 19px);
   line-height: 1.75;
   color: var(--on-forest-2);
@@ -416,12 +416,7 @@ main {
 .identity {
   margin-top: 8px;
   font-size: 13.5px;
-  color: var(--on-forest-3);
-}
-
-/* Two lines, one thing each: where the answers come from, and that the questions are public. */
-.intro-line {
-  display: block;
+  color: var(--on-forest-2);
 }
 
 /* On a narrow screen, the questions others ask are below: how many arrived today, and the way down.
@@ -459,6 +454,7 @@ main {
 @media (min-width: 1100px) {
   .stage-inner.with-live {
     display: grid;
+    grid-template-rows: max-content max-content 1fr;
     grid-template-columns: minmax(0, 1fr) 420px;
     grid-template-areas: "hero live" "composer live" "apps live";
     column-gap: clamp(48px, 5vw, 80px);
@@ -669,7 +665,7 @@ main {
 
 .stage .composer-area {
   max-width: 760px;
-  margin-top: clamp(32px, 4vw, 52px);
+  margin-top: clamp(20px, 3svh, 36px);
 }
 
 /* ---------- Composer ---------- */
@@ -727,25 +723,54 @@ main {
   box-shadow: inset 0 -2px 0 var(--green);
 }
 
-.mode-hint {
-  margin: 8px 20px 0;
-  font-size: 13.5px;
-  color: var(--faint);
-}
-
-.mode-example {
+.example-row {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-height: 38px;
-  margin: 0 20px;
-  padding: 7px 0;
-  color: var(--green-text);
-  font-size: 14px;
-  line-height: 1.6;
-  text-align: left;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 20px 0;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--rule);
 }
 
+.mode-example, .next-example {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 5px 0;
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: left;
+  color: var(--green-text);
+}
+
+.mode-example { flex: 1; text-wrap: pretty; }
+.mode-example span:first-child { text-wrap: balance; }
+.next-example {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.draft-choice {
+  margin: 8px 16px;
+  padding: 12px 14px 0;
+  border-radius: 8px;
+  background: var(--green-tint);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.draft-choice p { max-height: 7em; overflow: auto; }
+.draft-choice button {
+  min-height: 44px;
+  margin-right: 20px;
+  color: var(--green-text);
+  font-weight: 600;
+}
+
+.next-example:hover,
 .mode-example:hover,
 .situation-prompts button:hover {
   text-decoration: underline;
@@ -1158,7 +1183,7 @@ main {
 
 /* On the green, the notes under the box are cream. */
 .stage .composer-meta {
-  color: var(--on-forest-3);
+  color: var(--on-forest-2);
 }
 
 .stage :is(.text-button, .inline-link) {
@@ -3415,7 +3440,7 @@ main {
   }
 
   .stage-inner {
-    padding-top: 44px;
+    padding-top: clamp(20px, 4svh, 36px);
     padding-bottom: 36px;
   }
 
@@ -3425,12 +3450,13 @@ main {
   }
 
   .intro {
-    margin-top: 18px;
+    margin-top: 14px;
+    line-height: 1.6;
     font-size: 15.5px;
   }
 
   .stage .composer-area {
-    margin-top: 28px;
+    margin-top: 14px;
   }
 
   .modes {
@@ -3456,7 +3482,7 @@ main {
     display: none;
   }
 
-  .mode-example,
+  .example-row,
   .background,
   .situation-line {
     margin-left: 16px;

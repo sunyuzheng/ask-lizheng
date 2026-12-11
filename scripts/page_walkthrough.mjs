@@ -159,10 +159,16 @@ for (const [device, size] of Object.entries(SIZES)) {
   await page.waitForSelector('.arrived', {timeout: 60000});
   check('a failed answer is said too', (await page.$eval('.arrived', node => node.textContent)).startsWith('你的回答没有完成'));
   await shot(page, 'desktop-4-answer-failed');
+  const similar = await page.locator('.qcard.open .qcard-question').first().textContent();
   await page.click('.qcard.open .qcard-actions .pill-button:not(.qcard-like)');
+  await page.waitForSelector('#keep-question:focus');
+  check('a failed question stays available until its replacement is confirmed',
+    await page.inputValue('#question') === '这一条会失败吗？' && await page.isDisabled('button.send'));
+  await page.getByRole('button', {name: '换成这句'}).click();
+  await page.waitForSelector('#question:focus');
   await page.waitForTimeout(1200);
-  const box = await page.evaluate(() => ({filled: document.getElementById('question').value.length > 0, focused: document.activeElement?.id === 'question',
-    seen: document.getElementById('question').getBoundingClientRect().top < innerHeight}));
+  const box = await page.evaluate(expected => ({filled: document.getElementById('question').value.trim() === expected.trim(), focused: document.activeElement?.id === 'question',
+    seen: document.getElementById('question').getBoundingClientRect().top < innerHeight}), similar);
   check('问个类似的 under a conversation fills the box and shows it', box.filled && box.focused && box.seen, box);
   check('failed answer: no page errors', page.errors.length === 0, page.errors);
   await page.context().close();

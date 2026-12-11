@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
-import {LoaderCircle, X} from 'lucide-react';
+import {LoaderCircle, RefreshCw, X} from 'lucide-react';
 import './style.css';
 import {askLoginHere, beginAskLogin, finishAskLogin, logoutAsk, readAskAccount, takeAskDraft} from './account-client.js';
 import {askedAgo, discoveryDetail, discoveryLink, discoveryLists, discoveryPage, discoveryView, likeState, readLikes, rememberLike, voteDiscovery} from './discovery.js';
@@ -24,9 +24,9 @@ import {afterPartial, afterProgress} from './answer-draft.js';
 // Two ways to ask. 想明白 explains (intent understand); with the user's situation switched on it
 // applies the material to them (intent apply). 从哪读起 picks what to read first (intent find).
 const MODES = [
-  {id: 'ask', label: '想明白', hint: '问一个概念、一个判断，或一直没想通的地方。', placeholder: '有什么你一直想弄明白的问题？',
-    personalHint: '回答会结合你的目标、现状和卡点，也会指出还缺什么信息。', personalPlaceholder: '说说你在做的事，以及卡在哪里。'},
-  {id: 'find', label: '从哪读起', hint: '说一个话题，AI挑出最值得先读的文章和视频，说明各讲什么、从哪篇开始。', placeholder: '比如：想了解AI时代怎么学习，先读哪几篇？'},
+  {id: 'ask', label: '想明白', placeholder: '有什么你一直想弄明白的问题？',
+    personalPlaceholder: '说说你在做的事，以及卡在哪里。'},
+  {id: 'find', label: '从哪读起', placeholder: '想找哪一期，或者想从哪个话题读起？'},
 ];
 const intentOf = (mode, personal) => (mode === 'find' ? 'find' : personal ? 'apply' : 'understand');
 const MODE_EXAMPLES = {
@@ -43,6 +43,8 @@ const EXAMPLES = [
   {tag: '认知与人生', question: '立正说的「良质」是什么意思，和AI有什么关系？', intent: 'understand'},
   {tag: '从哪读起', question: '想了解立正怎么看职业选择和个人价值，先读哪几篇、看哪几期？', intent: 'find'},
 ];
+const EXAMPLES_BY_INTENT = Object.fromEntries(Object.entries(MODE_EXAMPLES).map(([intent, first]) =>
+  [intent, [first, ...EXAMPLES.filter(item => item.intent === intent).map(item => item.question)]]));
 const BACKGROUND = [
   {key: 'goal', label: '希望达到什么结果', prompt: '希望达到的结果', placeholder: '例如：让产品有第一批持续使用的用户', max: 700},
   {key: 'facts', label: '现在的情况、卡点或限制', prompt: '目前的情况与限制', placeholder: '发生了什么？你觉得卡在哪？有哪些不能忽略的条件？', max: 1000, multiline: true},
@@ -100,8 +102,7 @@ const SURFACE = IN_APP ? 'app' : 'ask';
 // The subtitle names the source material; the detailed layers and attribution are below.
 const START = {
   title: ['卡住的时候', '问问立正'],
-  publicNote: '这里的问答是公开的。别人刚问了什么，你都能看到。',
-  identity: '这是AI回答，不是立正本人实时回复。',
+  identity: '问答会公开。回答由 AI 生成，立正本人不实时回复。',
 };
 // Questions others asked, published as they were asked (2026-10-05; before, with personal details removed).
 const DISCOVERY = {
@@ -137,7 +138,7 @@ const count = (counts, key) => (Number.isInteger(counts?.[key]) ? counts[key] : 
 function introSource(counts) {
   const words = count(counts, 'corpus_zi');
   const size = words >= 10000 ? `约${Math.floor(words / 10000)}万字` : '';
-  return `从立正的文章、课程和访谈中查找答案，每段都附出处。${size ? `资料共${size}。` : ''}`;
+  return `从立正的文章、课程和访谈里找答案，每段都能点回原文。${size ? `共${size}。` : ''}`;
 }
 function inventoryText(counts) {
   const n = key => count(counts, key);
@@ -828,6 +829,9 @@ function App() {
   const [meta, setMeta] = useState(null);
   const [mode, setMode] = useState('ask');
   const [question, setQuestion] = useState('');
+  // The suggested question can change while the reader keeps editing their own draft.
+  const [exampleIndex, setExampleIndex] = useState({});
+  const [replacement, setReplacement] = useState(null);
   const [personal, setPersonal] = useState(false);
   const [editingSituation, setEditingSituation] = useState(false);
   const [background, setBackground] = useState(EMPTY_BACKGROUND);
@@ -1022,6 +1026,7 @@ function App() {
   const resetComposer = () => {
     cancelHome();
     questionFrom.current = 'typed';
+    setReplacement(null); setExampleIndex({});
     setQuestion(''); setMode('ask'); setPersonal(false); setBackground(EMPTY_BACKGROUND); setEditingSituation(false);
     setSelected(''); setSourceTurn(null); setError(''); setAsking(null); setArrived(null);
   };
@@ -1317,14 +1322,22 @@ function App() {
     input.current?.scrollIntoView({behavior: scrollBehavior(), block: 'nearest'});
   });
   // Starters carry their intent; follow-ups stay in the current mode.
-  const prefill = (value, nextIntent, from = 'followup') => {
+  const offerReplacement = candidate => {
+    setReplacement(candidate);
+    requestAnimationFrame(() => document.getElementById('keep-question')?.focus());
+  };
+  const prefill = (value, nextIntent, from = 'followup', confirmed = false) => {
     cancelHome();
+    if (!confirmed && question.trim() && value !== question) return offerReplacement({value, nextIntent, from});
+    setReplacement(null);
     if (nextIntent) { setMode(nextIntent === 'find' ? 'find' : 'ask'); setPersonal(nextIntent === 'apply'); }
     questionFrom.current = from;
     setQuestion(value); setError(''); focusInput();
   };
-  const promptSituation = (prompt, original) => {
+  const promptSituation = (prompt, original, confirmed = false) => {
     cancelHome();
+    if (!confirmed && original && question.trim() && original !== question) return offerReplacement({value: original, prompt});
+    setReplacement(null);
     setMode('ask'); setPersonal(true); setEditingSituation(true);
     if (original) {
       setQuestion(original);
@@ -1486,7 +1499,7 @@ function App() {
   async function submit(event, retry) {
     event?.preventDefault();
     cancelHome();
-    if (abort.current || !storageReady || (!retry && !question.trim())) return;
+    if (abort.current || !storageReady || (!retry && (replacement || !question.trim()))) return;
     const scope = consentScope(meta);
     if (IN_APP && (!answerService(meta?.model) || (consented.current !== scope && (revokedConsent.current || !readConsent(scope))))) { setAsking({retry}); return; }
     if (loginStep !== 'pending') setLoginStep('');
@@ -1506,6 +1519,7 @@ function App() {
     if (!messages.length) enterPage('thread');
     abort.current = controller;
     setMessages(prev => [...prev.filter(m => m.id !== id), {id, question: payload.question, intent: payload.intent, context: payload.context, request: payload, previewSources: retry?.previewSources || [], model: meta?.model || 'AI'}]);
+    setReplacement(null);
     setQuestion(prev => (!retry || prev.trim() === payload.question ? '' : prev));
     setBusy(true); setError(''); setSelected(''); setSourceTurn(null); setEditingSituation(false); setArrived(null);
     requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({behavior: scrollBehavior(), block: 'start'}));
@@ -1758,8 +1772,9 @@ function App() {
   // In a conversation the situation folds into one line after it has been sent once.
   const showFields = mode === 'ask' && personal && (!conversation || editingSituation);
   const filled = BACKGROUND.filter(field => background[field.key].trim()).map(field => background[field.key].trim());
-  const hint = mode === 'ask' && personal ? current.personalHint : current.hint;
   const placeholder = mode === 'ask' && personal ? current.personalPlaceholder : current.placeholder;
+  const examples = EXAMPLES_BY_INTENT[intent];
+  const example = examples[exampleIndex[intent] || 0];
   const outOfQuota = account?.enabled && !account.unavailable && !account.founding && account.remaining === 0;
   // The homepage's question goes as soon as 提问 could be pressed; once, and not after it was changed.
   useEffect(() => {
@@ -1772,18 +1787,28 @@ function App() {
   const composer = <div className="composer-area" id="ask-lizheng">
     <form className={`composer ${busy ? 'is-busy' : ''}`} onSubmit={submit} aria-busy={busy}>
       <div className="modes" role="group" aria-label="这次想怎样问">
-        {MODES.map(m => <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</button>)}
+        {MODES.map(m => <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => { setReplacement(null); setMode(m.id); }}>{m.label}</button>)}
       </div>
-      {!conversation && <>
-        <p className="mode-hint">{hint}</p>
-        <button type="button" className="mode-example" onClick={() => prefill(MODE_EXAMPLES[intent], intent, 'example')}>
-          <span>{MODE_EXAMPLES[intent]}</span><span aria-hidden="true">↘</span>
+      {!conversation && <div className="example-row">
+        <button type="button" className="mode-example" onClick={() => prefill(example, intent, 'example')}>
+          <span aria-live="polite">{example}</span><span aria-hidden="true">↘</span>
           <span className="sr-only">点一下放进输入框，改好再发</span>
         </button>
-      </>}
+        <button type="button" className="next-example" aria-label="换个例题" onClick={() => {
+          setReplacement(null);
+          setExampleIndex(prev => ({...prev, [intent]: ((prev[intent] || 0) + 1) % examples.length}));
+        }}><RefreshCw size={14} aria-hidden="true"/>换一个</button>
+      </div>}
+      {replacement && <div className="draft-choice" role="group" aria-label="是否替换未发送的问题">
+        <p>输入框里还有没发出的问题。要换成「{replacement.value}」吗？</p>
+        <button type="button" id="keep-question" onClick={() => { setReplacement(null); focusInput(); }}>保留原问题</button>
+        <button type="button" onClick={() => replacement.prompt
+          ? promptSituation(replacement.prompt, replacement.value, true)
+          : prefill(replacement.value, replacement.nextIntent, replacement.from, true)}>换成这句</button>
+      </div>}
       <label className="sr-only" htmlFor="question">你的问题</label>
-      <textarea id="question" ref={input} maxLength={2000} value={question} rows={conversation ? 1 : 3}
-        onChange={event => { setQuestion(event.target.value); if (!event.target.value.trim() || questionFrom.current === 'home') questionFrom.current = 'typed'; }} placeholder={conversation ? (mode === 'find' ? '还想读哪方面的？' : '接着问，或者换一个问题') : placeholder}
+      <textarea id="question" ref={input} maxLength={2000} value={question} rows={conversation ? 1 : 2}
+        onChange={event => { setReplacement(null); setQuestion(event.target.value); if (!event.target.value.trim() || questionFrom.current === 'home') questionFrom.current = 'typed'; }} placeholder={conversation ? (mode === 'find' ? '还想读哪方面的？' : '接着问，或者换一个问题') : placeholder}
         onKeyDown={event => {
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
         }}/>
@@ -1803,12 +1828,12 @@ function App() {
       </div>}
       <div className="composer-foot">
         <div className="foot-tools">
-          {mode === 'ask' && <button type="button" className="personal-toggle" aria-pressed={personal} onClick={() => { setPersonal(!personal); setEditingSituation(!personal); }}>
+          {mode === 'ask' && <button type="button" className="personal-toggle" aria-pressed={personal} onClick={() => { setReplacement(null); setPersonal(!personal); setEditingSituation(!personal); }}>
             <span className="switch" aria-hidden="true"/>结合我的处境
           </button>}
           {conversation && <label className="mode-select">
             <span className="sr-only">这次想怎样问</span>
-            <select value={mode} onChange={event => setMode(event.target.value)}>
+            <select value={mode} onChange={event => { setReplacement(null); setMode(event.target.value); }}>
               {MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
             <Chev/>
@@ -1818,7 +1843,7 @@ function App() {
           {!busy && <kbd className="shortcut">{isMac ? '⌘ Enter' : 'Ctrl Enter'} 发送</kbd>}
           {busy
             ? <button type="button" className="send stop" onClick={() => abort.current?.abort()} aria-label="停止回答">停止</button>
-            : <button type="submit" className="send" disabled={!storageReady || !question.trim() || outOfQuota} aria-label="发送问题">提问</button>}
+            : <button type="submit" className="send" disabled={!!replacement || !storageReady || !question.trim() || outOfQuota} aria-label="发送问题">提问</button>}
         </div>
       </div>
     </form>
@@ -1893,11 +1918,11 @@ function App() {
         <div className="stage"><div className={`stage-inner ${discoveryState !== 'none' ? 'with-live' : ''}`}>
         <section className="hero">
           <h1>{START.title[0]}<br/>{START.title[1]}</h1>
-          <p className="intro">{[introSource(meta?.counts), START.publicNote].map(line => <span key={line} className="intro-line"><Phrases text={line}/></span>)}</p>
-          {hasDiscovery && <a className="hero-live" href="#questions" onClick={toQuestions}>
-            {publicTotal ? DISCOVERY.total(publicTotal) : DISCOVERY.title}<span aria-hidden="true">↓</span>
-          </a>}
+          <p className="intro"><Phrases text={introSource(meta?.counts)}/></p>
           <p className="identity"><Phrases text={START.identity}/></p>
+          {hasDiscovery && <a className="hero-live" href="#questions" onClick={toQuestions}>
+            {DISCOVERY.title}{publicTotal ? ` · ${publicTotal} 条` : ''}<span aria-hidden="true">↓</span>
+          </a>}
         </section>
         {composer}
         {APP_BADGES.length > 0 && <AppBadges/>}
