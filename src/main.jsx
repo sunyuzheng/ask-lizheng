@@ -92,7 +92,7 @@ const SURFACE = IN_APP ? 'app' : 'ask';
 // The subtitle names the source material; the detailed layers and attribution are below.
 const START = {
   title: ['卡住的时候', '问问立正'],
-  lines: ['回答主要依据立正的文章与主讲内容，每一段都能点回原文。', '这里的问答是公开的：别人刚问了什么，你都能看到。'],
+  publicNote: '这里的问答是公开的。别人刚问了什么，你都能看到。',
   identity: '这是AI回答，不是立正本人实时回复。',
 };
 // Questions others asked, published as they were asked (2026-10-05; before, with personal details removed).
@@ -126,6 +126,11 @@ const HISTORY = {
 };
 // The numbers come from the deployed release: the sources an ordinary answer may cite, and the programmes.
 const count = (counts, key) => (Number.isInteger(counts?.[key]) ? counts[key] : null);
+function introSource(counts) {
+  const words = count(counts, 'corpus_zi');
+  const size = words >= 10000 ? `约${Math.floor(words / 10000)}万字` : '';
+  return `从立正的文章、课程和访谈中查找答案，每段都附出处。${size ? `资料共${size}。` : ''}`;
+}
 function inventoryText(counts) {
   const n = key => count(counts, key);
   const parts = [
@@ -133,7 +138,7 @@ function inventoryText(counts) {
     n('yuzheng_articles') !== null && `${n('yuzheng_articles')}篇文章`,
     n('yuzheng_comments') && `${n('yuzheng_comments')}条公开回复`,
     n('yuzheng_course_lessons') && `《真本事》${n('yuzheng_course_lessons')}讲`,
-    n('guest_sources') !== null && `${n('guest_sources')}期对谈节目${n('structured_public_dialogues') ? `（${n('structured_public_dialogues')}期有原稿）` : ''}`,
+    n('structured_public_dialogues') && `${n('structured_public_dialogues')}份结构化文字稿（含不同版本）`,
   ].filter(Boolean);
   return parts.length ? `现在收录${parts.join('、')}\u2060。` : '';
 }
@@ -158,9 +163,9 @@ function refinedText(counts) {
 }
 const MATERIALS = {
   title: '回答从哪里来',
-  own: '「想明白」的回答只引用立正自己写的文章、他一个人讲的视频和课，以及对谈里确认是他说的话。',
-  guests: '嘉宾的话不会算成他的观点。想找某位嘉宾的节目，用「从哪读起」。',
-  how: '每一段标明出处：文章附日期，视频附对应时间点。',
+  own: '问立正怎么看，回答会回到他的文章、讲课和访谈原话。引用嘉宾的看法时，会标出是谁说的。',
+  guests: '想找某位嘉宾聊过什么，可以选「从哪读起」。问现在的课程和会员权益，可以点开回答引用的官网说明。',
+  how: '文章附原文链接，带时间码的视频可以跳到对应片段。需要会员才能观看的原视频会标明。',
   open: '原稿、人物目录和提炼都在Open Context',
 };
 const MESSAGES = {
@@ -1824,7 +1829,7 @@ function App() {
         <div className="stage"><div className={`stage-inner ${discoveryState !== 'none' ? 'with-live' : ''}`}>
         <section className="hero">
           <h1>{START.title[0]}<br/>{START.title[1]}</h1>
-          <p className="intro">{START.lines.map(line => <span key={line} className="intro-line"><Phrases text={line}/></span>)}</p>
+          <p className="intro">{[introSource(meta?.counts), START.publicNote].map(line => <span key={line} className="intro-line"><Phrases text={line}/></span>)}</p>
           {hasDiscovery && <a className="hero-live" href="#questions" onClick={toQuestions}>
             {publicTotal ? DISCOVERY.total(publicTotal) : DISCOVERY.title}<span aria-hidden="true">↓</span>
           </a>}
