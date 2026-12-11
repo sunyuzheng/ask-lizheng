@@ -1,5 +1,5 @@
 // Questions people asked, published as asked, chosen in the separate Ops service and
-// served by lizheng.ai on this host. Anywhere else the reads fail quietly and the page keeps its examples.
+// served by lizheng.ai on this host. The standalone page links to the archive if the first list cannot load.
 import {isAnswerPage} from './share-link.js';
 
 // 最近问 and 最常问: two short lists, the same for every reader, so the CDN can serve them.

@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
-import {LoaderCircle, RefreshCw, X} from 'lucide-react';
+import {LoaderCircle, X} from 'lucide-react';
 import './style.css';
 import {askLoginHere, beginAskLogin, finishAskLogin, logoutAsk, readAskAccount, takeAskDraft} from './account-client.js';
 import {askedAgo, discoveryDetail, discoveryLink, discoveryLists, discoveryPage, discoveryView, likeState, readLikes, rememberLike, voteDiscovery} from './discovery.js';
@@ -29,22 +29,7 @@ const MODES = [
   {id: 'find', label: '从哪读起', placeholder: '想找哪一期，或者想从哪个话题读起？'},
 ];
 const intentOf = (mode, personal) => (mode === 'find' ? 'find' : personal ? 'apply' : 'understand');
-const MODE_EXAMPLES = {
-  understand: '立正这几年对做数据科学家的建议有变化吗？',
-  apply: '我做数据分析师，今年 35 岁，现在转 AI 还来得及吗？',
-  find: '立正在哪一期讲过怎么同时管理几百个 AI 任务？',
-};
 const SITUATION_PROMPTS = ['我现在做什么', '我最担心什么', '我每周能投入多少时间'];
-const EXAMPLES = [
-  {tag: '学习与成长', question: '我做出了几个AI项目，怎么知道自己是真的学会了？', intent: 'apply'},
-  {tag: '工作与价值', question: '用AI效率变高了，为什么我的工作价值没变？', intent: 'understand'},
-  {tag: '产品与判断', question: '有一个能跑的demo，怎么判断值不值得继续做？', intent: 'apply'},
-  {tag: '创作与表达', question: '想开始做自媒体，最应该先想清楚什么？', intent: 'understand'},
-  {tag: '认知与人生', question: '立正说的「良质」是什么意思，和AI有什么关系？', intent: 'understand'},
-  {tag: '从哪读起', question: '想了解立正怎么看职业选择和个人价值，先读哪几篇、看哪几期？', intent: 'find'},
-];
-const EXAMPLES_BY_INTENT = Object.fromEntries(Object.entries(MODE_EXAMPLES).map(([intent, first]) =>
-  [intent, [first, ...EXAMPLES.filter(item => item.intent === intent).map(item => item.question)]]));
 const BACKGROUND = [
   {key: 'goal', label: '希望达到什么结果', prompt: '希望达到的结果', placeholder: '例如：让产品有第一批持续使用的用户', max: 700},
   {key: 'facts', label: '现在的情况、卡点或限制', prompt: '目前的情况与限制', placeholder: '发生了什么？你觉得卡在哪？有哪些不能忽略的条件？', max: 1000, multiline: true},
@@ -829,8 +814,6 @@ function App() {
   const [meta, setMeta] = useState(null);
   const [mode, setMode] = useState('ask');
   const [question, setQuestion] = useState('');
-  // The suggested question can change while the reader keeps editing their own draft.
-  const [exampleIndex, setExampleIndex] = useState({});
   const [replacement, setReplacement] = useState(null);
   const [personal, setPersonal] = useState(false);
   const [editingSituation, setEditingSituation] = useState(false);
@@ -869,8 +852,7 @@ function App() {
   const listsNow = useRef(null), pendingLists = useRef(null), listWatcher = useRef(null);
   const [listsPending, setListsPending] = useState(false);
   const firstLists = useRef(true);
-  // loading until the list arrives, then ready; none when it cannot be read here (other hosts,
-  // Ops down) or takes past eight seconds, and only then the examples show in its place.
+  // Empty and unavailable lists leave the composer usable and link to the public archive.
   const [discoveryState, setDiscoveryState] = useState('loading');
   // Anonymous usage of this page view for the owner's dashboard (usage.js): reading time, scroll
   // depth, whether the list of questions others asked was seen, and what was used.
@@ -1026,7 +1008,7 @@ function App() {
   const resetComposer = () => {
     cancelHome();
     questionFrom.current = 'typed';
-    setReplacement(null); setExampleIndex({});
+    setReplacement(null);
     setQuestion(''); setMode('ask'); setPersonal(false); setBackground(EMPTY_BACKGROUND); setEditingSituation(false);
     setSelected(''); setSourceTurn(null); setError(''); setAsking(null); setArrived(null);
   };
@@ -1256,10 +1238,10 @@ function App() {
   const openList = useRef({'#questions': 'recent', '#recent': 'recent', '#frequent': 'frequent'}[location.hash] || '');
   useEffect(() => { if (openList.current) { setView(openList.current); setExpanded(true); } }, []);
   useLayoutEffect(() => {
-    if (!openList.current || !questionLists) return;
+    if (!openList.current || discoveryState === 'loading') return;
     openList.current = '';
     document.getElementById('questions')?.scrollIntoView({block: 'start'});
-  }, [questionLists]);
+  }, [discoveryState]);
   useEffect(() => {
     if (!busy) return;
     const started = Date.now();
@@ -1321,16 +1303,15 @@ function App() {
     input.current?.focus();
     input.current?.scrollIntoView({behavior: scrollBehavior(), block: 'nearest'});
   });
-  // Starters carry their intent; follow-ups stay in the current mode.
+  // Reuse a public question or a follow-up in the current mode. Protect any unsent text.
   const offerReplacement = candidate => {
     setReplacement(candidate);
     requestAnimationFrame(() => document.getElementById('keep-question')?.focus());
   };
-  const prefill = (value, nextIntent, from = 'followup', confirmed = false) => {
+  const prefill = (value, from = 'followup', confirmed = false) => {
     cancelHome();
-    if (!confirmed && question.trim() && value !== question) return offerReplacement({value, nextIntent, from});
+    if (!confirmed && question.trim() && value !== question) return offerReplacement({value, from});
     setReplacement(null);
-    if (nextIntent) { setMode(nextIntent === 'find' ? 'find' : 'ask'); setPersonal(nextIntent === 'apply'); }
     questionFrom.current = from;
     setQuestion(value); setError(''); focusInput();
   };
@@ -1369,7 +1350,7 @@ function App() {
   const askSimilar = card => {
     markUsage('d_similar');
     track('Ask Discovery Similar', {surface: SURFACE, view});
-    prefill(card.question, undefined, 'card');
+    prefill(card.question, 'card');
   };
   const likeOf = card => voting[card.public_id] || likeState(likes, card.public_id, card.likes);
   // A like shows at once; if it does not go through, it goes back.
@@ -1773,8 +1754,6 @@ function App() {
   const showFields = mode === 'ask' && personal && (!conversation || editingSituation);
   const filled = BACKGROUND.filter(field => background[field.key].trim()).map(field => background[field.key].trim());
   const placeholder = mode === 'ask' && personal ? current.personalPlaceholder : current.placeholder;
-  const examples = EXAMPLES_BY_INTENT[intent];
-  const example = examples[exampleIndex[intent] || 0];
   const outOfQuota = account?.enabled && !account.unavailable && !account.founding && account.remaining === 0;
   // The homepage's question goes as soon as 提问 could be pressed; once, and not after it was changed.
   useEffect(() => {
@@ -1789,22 +1768,12 @@ function App() {
       <div className="modes" role="group" aria-label="这次想怎样问">
         {MODES.map(m => <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => { setReplacement(null); setMode(m.id); }}>{m.label}</button>)}
       </div>
-      {!conversation && <div className="example-row">
-        <button type="button" className="mode-example" onClick={() => prefill(example, intent, 'example')}>
-          <span aria-live="polite">{example}</span><span aria-hidden="true">↘</span>
-          <span className="sr-only">点一下放进输入框，改好再发</span>
-        </button>
-        <button type="button" className="next-example" aria-label="换个例题" onClick={() => {
-          setReplacement(null);
-          setExampleIndex(prev => ({...prev, [intent]: ((prev[intent] || 0) + 1) % examples.length}));
-        }}><RefreshCw size={14} aria-hidden="true"/>换一个</button>
-      </div>}
       {replacement && <div className="draft-choice" role="group" aria-label="是否替换未发送的问题">
         <p>输入框里还有没发出的问题。要换成「{replacement.value}」吗？</p>
         <button type="button" id="keep-question" onClick={() => { setReplacement(null); focusInput(); }}>保留原问题</button>
         <button type="button" onClick={() => replacement.prompt
           ? promptSituation(replacement.prompt, replacement.value, true)
-          : prefill(replacement.value, replacement.nextIntent, replacement.from, true)}>换成这句</button>
+          : prefill(replacement.value, replacement.from, true)}>换成这句</button>
       </div>}
       <label className="sr-only" htmlFor="question">你的问题</label>
       <textarea id="question" ref={input} maxLength={2000} value={question} rows={conversation ? 1 : 2}
@@ -1876,21 +1845,22 @@ function App() {
   </QuestionCard>;
 
   // 别人在问什么: on the start page, and under a conversation (2026-11-10).
-  const othersSection = discoveryState !== 'none' && <section className="starters discovery" id="questions" aria-labelledby="discovery-title">
-    <div className="starters-head"><h2 id="discovery-title">{DISCOVERY.title}</h2><p>{DISCOVERY.note}</p>
-      <div className="discovery-views" role="group" aria-label="怎样看这些问题">
+  const noList = discoveryState === 'none';
+  const othersSection = <section className="starters discovery" id="questions" aria-labelledby="discovery-title">
+    <div className="starters-head"><h2 id="discovery-title">{DISCOVERY.title}</h2><p>{noList ? '暂时没有可显示的问答。' : DISCOVERY.note}</p>
+      {!noList && <div className="discovery-views" role="group" aria-label="怎样看这些问题">
         {DISCOVERY_VIEWS.map(([id, label]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => showView(id)}>{label}</button>)}
-      </div>
+      </div>}
       <button type="button" className="discovery-refresh" data-pending={listsPending || undefined} onClick={refreshLists}>
         <span aria-live="polite">{listsPending ? '有更新，点击查看' : '刷新列表'}</span>
       </button></div>
-    <div className="discovery-list" aria-busy={!questionLists}>
-      {/* While the questions load, the rows they will fill; never the examples first. */}
+    {!noList && <div className="discovery-list" aria-busy={!questionLists}>
+      {/* Reserve space for the public questions while they load. */}
       {!questionLists ? [0, 1, 2, 3].map(i => <div key={i} className="qcard-placeholder" aria-hidden="true"><i/><b/></div>)
         : discovery.map(card => questionCard(card))}
-    </div>
+    </div>}
     {/* The rest of the list here; past it, every question on lizheng.ai's public pages. */}
-    {questionLists && (shownList.length > discovery.length
+    {(noList || questionLists) && (shownList.length > discovery.length
       ? <button type="button" className="pill-button discovery-more" onClick={showMore}>看更多问题<Chev/></button>
       : <a className="pill-button discovery-more" href="https://www.lizheng.ai/ask" target="_blank" rel="noopener"
         onClick={() => track('Ask Discovery All', {surface: SURFACE})}>看全部问题<Ext/></a>)}
@@ -1915,7 +1885,7 @@ function App() {
 
     <main id="main-content" tabIndex={-1}>
       {!conversation ? <div className="home">
-        <div className="stage"><div className={`stage-inner ${discoveryState !== 'none' ? 'with-live' : ''}`}>
+        <div className="stage"><div className={`stage-inner ${!noList ? 'with-live' : ''}`}>
         <section className="hero">
           <h1>{START.title[0]}<br/>{START.title[1]}</h1>
           <p className="intro"><Phrases text={introSource(meta?.counts)}/></p>
@@ -1926,7 +1896,7 @@ function App() {
         </section>
         {composer}
         {APP_BADGES.length > 0 && <AppBadges/>}
-        {discoveryState !== 'none' && <aside className="live" aria-labelledby="live-title" aria-busy={!questionLists}>
+        {!noList && <aside className="live" aria-labelledby="live-title" aria-busy={!questionLists}>
           <h2 id="live-title">{DISCOVERY.live}</h2>
           {publicTotal && <p className="live-count">{DISCOVERY.total(publicTotal)}</p>}
           {wideStage && <AmbientMap sources={liveSources}/>}
@@ -1942,14 +1912,7 @@ function App() {
         </aside>}
         </div></div>
         <div className="home-body">
-        {othersSection || <section className="starters" aria-labelledby="starters-title">
-          <div className="starters-head"><h2 id="starters-title">不知道从哪问起？</h2><p>选一个，改成你自己的问题。</p></div>
-          <div className="starter-grid">
-            {EXAMPLES.map(example => <button type="button" key={example.question} className="starter" onClick={() => prefill(example.question, example.intent, 'example')}>
-              <span className="starter-tag">{example.tag}</span><span><Phrases text={example.question}/></span>
-            </button>)}
-          </div>
-        </section>}
+        {othersSection}
         <section className="materials" aria-labelledby="materials-title">
           <h2 id="materials-title">{MATERIALS.title}</h2>
           <div>
@@ -2061,7 +2024,7 @@ function App() {
           <a className="rail-foot" href={LINKS.community} target="_blank" rel="noreferrer" onClick={() => track('Ask Community Click', {surface: SURFACE, location: 'rail'})}>去社区接着聊<Ext/></a>
         </aside>}
       </div>
-      {othersSection && <div className="home-body thread-others">{othersSection}</div>}
+      {!noList && <div className="home-body thread-others">{othersSection}</div>}
       </>}
     </main>
     <div className="arrived-place" aria-live="polite">{arrivedTurn && <button type="button" className={`arrived ${arrivedTurn.ok ? '' : 'unfinished'}`} onClick={toArrived}>

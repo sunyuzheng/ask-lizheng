@@ -723,36 +723,6 @@ main {
   box-shadow: inset 0 -2px 0 var(--green);
 }
 
-.example-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 4px 20px 0;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.mode-example, .next-example {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 5px 0;
-  font-size: 14px;
-  line-height: 1.55;
-  text-align: left;
-  color: var(--green-text);
-}
-
-.mode-example { flex: 1; text-wrap: pretty; }
-.mode-example span:first-child { text-wrap: balance; }
-.next-example {
-  flex: none;
-  font-size: 13px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
 .draft-choice {
   margin: 8px 16px;
   padding: 12px 14px 0;
@@ -770,8 +740,6 @@ main {
   font-weight: 600;
 }
 
-.next-example:hover,
-.mode-example:hover,
 .situation-prompts button:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -1430,32 +1398,9 @@ main {
   }
 }
 
-.discovery-list,
-.starter-grid {
+.discovery-list {
   display: grid;
   border-bottom: 1px solid var(--rule);
-}
-
-.starter {
-  display: grid;
-  gap: 4px;
-  padding: 22px 0;
-  border-top: 1px solid var(--rule);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.6;
-  text-align: left;
-  transition: color 0.2s;
-}
-
-.starter:hover {
-  color: var(--green-text);
-}
-
-.starter-tag {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
 }
 
 /* While the questions load: the rows they will fill, faint, so nothing else shows first. */
@@ -3464,11 +3409,6 @@ main {
     padding: 12px 16px 0;
   }
 
-  .mode-hint {
-    margin: 6px 16px 0;
-    font-size: 13px;
-  }
-
   #question {
     padding: 8px 16px 6px;
     font-size: 17px;
@@ -3482,7 +3422,6 @@ main {
     display: none;
   }
 
-  .example-row,
   .background,
   .situation-line {
     margin-left: 16px;
@@ -3493,11 +3432,6 @@ main {
     flex-direction: column;
     padding: 0 2px;
     font-size: 12.5px;
-  }
-
-  .starter {
-    padding: 18px 0;
-    font-size: 17px;
   }
 
   .qcard-head {
