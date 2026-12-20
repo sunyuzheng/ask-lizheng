@@ -61,7 +61,9 @@ export function sourceItem(map, source, key = '') {
   if (key && map.byKey.has(key)) return map.byKey.get(key);
   const copy = /\/blob\/[^/]+\/(corpus\/.+)$/.exec(source?.public_copy_url || '');
   if (copy) {
-    const found = map.byKey.get(decodeURIComponent(copy[1]).slice(7).replace(/\.(md|json)$/, ''));
+    let path = copy[1];
+    try { path = decodeURIComponent(path); } catch { /* Old or incomplete link: try the video below. */ }
+    const found = map.byKey.get(path.slice(7).replace(/\.(md|json)$/, ''));
     if (found !== undefined) return found;
   }
   const video = YOUTUBE.exec(source?.url || '');
@@ -187,6 +189,8 @@ export class AnswerMap {
     this.laneH = (h - this.top - this.bottom) / map.topics.length;
     const today = map.years[0] + (Date.now() - Date.UTC(map.years[0], 0, 1)) / YEAR_MS;
     this.t0 = map.years[0];
+    // The breathing room on the right must not create a future January tick.
+    this.lastYear = Math.floor(Math.max(map.latest, today));
     this.t1 = Math.max(map.latest, today) + 0.03;
     this.nodeX = w - this.right * 0.48;
     this.nodeY = this.top + (h - this.top - this.bottom) / 2;
@@ -230,9 +234,9 @@ export class AnswerMap {
       if (down && !down.moved) {
         const h = hit(at(event));
         if (h?.source) {
-          this.onSelect?.(h.id);
           const source = this.state.sources.get(h.id);
           const url = openableUrl(source?.url);
+          this.onSelect?.(h.id, {fromMap: !!url});
           if (url) { window.open(url, '_blank', 'noopener,noreferrer'); this.onOpen?.(source); }
         }
       }
@@ -292,12 +296,13 @@ export class AnswerMap {
     ctx.lineWidth = 1;
     ctx.font = `${this.smallSize}px ${this.font}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    for (let year = Math.ceil(this.t0); year < this.t1; year++) {
+    const yearStep = Math.max(1, Math.ceil(27 / (this.x(this.t0 + 1) - this.x(this.t0))));
+    for (let year = Math.ceil(this.t0); year <= this.lastYear; year++) {
       const x = Math.round(this.x(year)) + 0.5, end = this.x(Math.min(this.t1, year + 1));
       ctx.strokeStyle = `rgba(${CREAM},0.07)`;
       ctx.beginPath(); ctx.moveTo(x, this.top - 6); ctx.lineTo(x, bottomY + 3); ctx.stroke();
-      if (this.narrow || end - x > 26) {
-        ctx.fillStyle = `rgba(${CREAM},${this.ambient ? 0.3 : 0.4})`;
+      if (this.narrow ? (this.lastYear - year) % yearStep === 0 : end - x > 26) {
+        ctx.fillStyle = `rgba(${CREAM},${this.ambient ? 0.3 : 0.62})`;
         ctx.fillText(String(year), this.narrow ? x : (x + end) / 2, bottomY + 17);
       }
     }
@@ -307,7 +312,7 @@ export class AnswerMap {
     map.topics.forEach((topic, g) => {
       const y = this.laneY(g), on = activeLanes.has(g);
       ctx.font = `${on ? 600 : 400} ${this.labelSize}px ${this.font}`;
-      ctx.fillStyle = on ? `rgba(${MINT},0.95)` : `rgba(${CREAM},${this.ambient ? 0.34 : 0.48})`;
+      ctx.fillStyle = on ? `rgba(${MINT},0.95)` : `rgba(${CREAM},${this.ambient ? 0.34 : 0.62})`;
       ctx.fillText(topic.l, this.left - this.gap, y);
       ctx.strokeStyle = `rgba(${CREAM},0.045)`;
       ctx.beginPath(); ctx.moveTo(this.left, Math.round(y) + 0.5); ctx.lineTo(this.w - this.right + 4, Math.round(y) + 0.5); ctx.stroke();

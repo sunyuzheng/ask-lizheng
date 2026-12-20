@@ -186,6 +186,62 @@ for (const [device, size] of Object.entries(SIZES)) {
   await page.context().close();
 }
 
+// A shared answer can cite both a public stroke and a lesson which is
+// deliberately absent from the public index. Use synthetic data only.
+if (offline) {
+  const page = await open(SIZES.phone);
+  const lesson = {id: 'S4', title: 'AI Builders · 3.4｜合成课节', source_type: 'course-lesson',
+    url: 'https://www.superlinear.academy/c/ai/sections/123/lessons/456',
+    source_visibility: 'members-only', membership_platform: 'circle', text_access: 'excerpt-only'};
+  const video = {id: 'S1', title: '合成视频', source_type: 'video-transcript', date: '2025-02-12',
+    url: 'https://www.youtube.com/watch?v=sample00001'};
+  const url = new URL('/s/2026-01-01/rig-lessons', URL_);
+  const answer = {status: 'answered', summary: '测试摘要', sources: [video, lesson],
+    sections: [{heading: '测试', body: '测试视频[S1]', source_ids: ['S1', 'S4']}]};
+  const data = {url: 'https://ask.lizheng.ai' + url.pathname, question: '测试引用', answer};
+  await page.route(url.href, async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/(<script id="ask-shared"[^>]*>)[\s\S]*?<\/script>/,
+      (_, start) => start + JSON.stringify(data) + '</script>');
+    await route.fulfill({response, body});
+  });
+  await page.route('**/api/answer-map', route => route.fulfill({json: {keys: ['videos/20250212-sample00001'],
+    g: [0], d: [1869], topics: [{l: '测试'}], cards: [], years: [2020, 2026], radius: [0, 100]}}));
+  await page.goto(url.href);
+  const panel = page.locator('.turn .answer-map-done');
+  const link = panel.locator('.map-lesson a');
+  await panel.locator('canvas').waitFor({timeout: 5000});
+  check('shared map keeps paid title, access and original number alongside a public stroke',
+    (await panel.innerText()).includes('引用了 2 份资料') && (await panel.innerText()).includes('已购课可读')
+    && await link.getAttribute('href') === lesson.url && await link.locator('b').innerText() === '4'
+    && (await link.boundingBox()).height >= 44 && !await panel.locator('.excerpt,.public-copy').count());
+  check('a section keeps the extra citation when one source is already marked inline',
+    await page.locator('.turn .section-sources button').allTextContents().then(ids => ids.join() === '4'));
+  await panel.getByRole('button', {name: '看标题'}).tap();
+  check('titles make both sources reachable without hitting canvas markers',
+    await panel.locator('a').count() === 2 && await panel.locator('.map-other a').getAttribute('href') === video.url);
+  await panel.getByRole('button', {name: '看时间线'}).tap();
+  check('returning to the timeline restores the canvas', await panel.locator('canvas').isVisible());
+  const lessonLinks = await page.evaluate(async () => {
+    const {exportAnswer} = await import('/src/share.js');
+    const {question, answer} = JSON.parse(document.getElementById('ask-shared').textContent);
+    const {blob} = await exportAnswer('pdf', {question, result: answer, date: new Date(), other: true});
+    return (await blob.text()).split(answer.sources[1].url).length - 1;
+  });
+  check('PDF links the lesson in both the map and source card', lessonLinks === 2);
+  await page.route('**/api/answer-map', route => route.abort());
+  await page.reload();
+  await link.waitFor();
+  check('map fetch failure leaves all titles accessible', await panel.locator('a').count() === 2 && !await panel.locator('canvas').count());
+  answer.sources = [lesson];
+  await page.reload();
+  await link.waitFor();
+  check('lesson-only answers have a numbered link without a blank chart or member label',
+    !await panel.locator('canvas').count() && await link.locator('b').innerText() === '4' && !(await panel.innerText()).includes('会员'));
+  check('lesson pages: no page errors', page.errors.length === 0, page.errors);
+  await page.context().close();
+}
+
 await browser.close();
 if (failed.length) { console.error(`\n${failed.length} failed`); process.exit(1); }
 console.log('\nall passed');

@@ -17,6 +17,7 @@ import {answerService, PUBLIC_QA, publicQaCopy} from './public-qa.js';
 import {REPORT_COPY, REPORT_TEXT_MAX, reportCopy, reportPayload, sendReport} from './report.js';
 import {editionLinks, isMembersOnly, isPaidLesson, memberJoinUrl, memberVideoUrl, readerAnswer, sourceAccessNote, sourceCopyText, sourceReason, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
 import {sourceAttributionLabel} from './source-attribution.js';
+import {additionalCitations, citationTitle} from './citation-map.js';
 import {AmbientMap, AnswerMapPanel} from './answer-map-panel.jsx';
 import {afterPartial, afterProgress} from './answer-draft.js';
 
@@ -97,7 +98,7 @@ const DISCOVERY = {
   live: '别人正在问',
   liveMore: '看看他们得到的回答',
   // Under the start screen's map (AmbientMap), above the questions it lights in turn.
-  liveMap: '每一道细线是一份文章或视频，按主题分行、越往右越新；亮起的是下面这条回答引用的。',
+  liveMap: '亮起的是这条回答引用的公开资料，越往右越新。打开问题看全部出处。',
   total: n => `已有${n}个公开问答`,
   similar: n => `另外${n}个类似提问`,
   feedback: '反馈或举报',
@@ -160,7 +161,7 @@ const MATERIALS = {
   own: '问立正怎么看，回答会回到他的文章、讲课和访谈原话。引用嘉宾的看法时，会标出是谁说的。',
   guests: '想找某位嘉宾聊过什么，可以选「从哪读起」。问现在的课程和会员权益，可以点开回答引用的官网说明。',
   how: '文章附原文链接，带时间码的视频可以跳到对应片段。需要会员才能观看的原视频会标明。',
-  open: '原稿、人物目录和提炼都在Open Context',
+  open: '在 Open Context 查看公开原稿、人物目录和提炼',
 };
 const MESSAGES = {
   quota: '今天的3次已经用完。北京时间每天0点恢复；Founding Member验证后不限次。',
@@ -291,11 +292,10 @@ function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
       <span className={member ? 'member-video-badge' : undefined}>{sourceLabel(source)}</span>
       <time>{sourceDate(source)}</time>
     </div>
-    <a className="source-title" href={source.url} target="_blank" rel="noreferrer" onClick={() => trackSource(source.url)}>{source.title}<Ext/></a>
+    <a className={lesson ? 'source-title lesson-title' : 'source-title'} aria-label={lesson ? `查看课节，${source.title}` : undefined} href={source.url} target="_blank" rel="noreferrer" onClick={() => trackSource(source.url)}>{citationTitle(source)}<Ext/></a>
     {attributed && <p className="source-reason">{attributed}</p>}
     {member && <p className="source-access-note">{sourceAccessNote(source)}</p>}
-    {member && <div className="source-access-links">
-      {lesson && <a className="source-video-cta" href={source.url} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(source.url)}>查看课节<Ext/></a>}
+    {member && !lesson && <div className="source-access-links">
       {source.text_access === 'public' && source.public_copy_url && <a className="public-copy" href={source.public_copy_url} target="_blank" rel="noopener noreferrer">阅读公开文字稿<Ext/></a>}
       {memberVideoUrl(source) && <a className="source-video-cta" href={memberVideoUrl(source)} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(source.url)}>观看会员完整视频<Ext/></a>}
     </div>}
@@ -331,7 +331,7 @@ function Markdown({text, sources, onSelect}) {
       const source = sources.find(item => item.id === id);
       return source
         // A footnote mark: an inline link (a button would sit apart in the line), joined to the word it marks.
-        ? <>{'\u2060'}<a className={`cite ${isMembersOnly(source) ? 'member' : ''}`} href={`#source-${id}`} onClick={event => { event.preventDefault(); onSelect(id); }} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</a></>
+        ? <>{'\u2060'}<a className={`cite ${isMembersOnly(source) ? 'member' : ''}`} href={`#source-${id}`} onClick={event => { event.preventDefault(); onSelect(id); }} title={`${sourceLabel(source)} · ${citationTitle(source)}`} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</a></>
         : null;
     }
     return <span>{children}</span>;
@@ -343,14 +343,15 @@ function Limits({text, sources, onSelect}) {
   return <div className="limits"><div><b>这个回答的边界</b><Markdown text={text.replace(/\[?\b(S\d+)\b\]?/g, '[$1]')} sources={sources} onSelect={onSelect}/></div></div>;
 }
 
-// Sources show as numbers in the text; a section that cites none in its text lists them below.
+// A section can name additional sources beyond those marked inline.
 function SectionBlock({section, sources, onSelect, personal}) {
+  const remaining = additionalCitations(section, sources);
   return <section className="answer-section">
     <div className="section-head"><h3>{section.heading}</h3><Kind kind={section.kind} personal={personal}/></div>
     <Markdown text={section.body} sources={sources} onSelect={onSelect}/>
-    {section.source_ids?.length > 0 && !/\[S\d+\]/.test(section.body) && <div className="section-sources">
+    {remaining.length > 0 && <div className="section-sources">
       <span>出处</span>
-      {section.source_ids.map(id => <button type="button" key={id} className={isMembersOnly(sources.find(item => item.id === id)) ? 'member' : undefined} onClick={() => onSelect(id)} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</button>)}
+      {remaining.map(id => <button type="button" key={id} className={isMembersOnly(sources.find(item => item.id === id)) ? 'member' : undefined} onClick={() => onSelect(id)} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</button>)}
     </div>}
   </section>;
 }
@@ -508,7 +509,7 @@ function QuestionCard({card, open, detail, like, share, exporting, feedback, sel
   const similar = card.similar_count ?? card.topic_question_count;
   const often = card.role === 'common' && similar >= 2;
   const meta = !often && similar >= 2 ? `${similar}次类似提问` : '';
-  const select = id => onSelect(prefix, id);
+  const select = (id, options) => onSelect(prefix, id, options);
   const answer = detail && typeof detail === 'object' ? detail.answer : null;
   // Its map, as under an answer here (2026-10-13, the owner: it shows how much stands behind it).
   const mapMessage = useMemo(() => (answer ? {id: card.public_id, public: true, result: {...answer, status: 'answered'}} : null), [answer, card.public_id]);
@@ -726,7 +727,7 @@ function About({close, meta, account, focusInput, publicArchive, contextKept, on
       <button type="button" className="icon-button dialog-close" aria-label="关闭说明" onClick={close}><X size={20}/></button>
       <p className="eyebrow">关于问问立正</p>
       <h2 id="about-title">怎样用好它</h2>
-      <p className="dialog-intro">它根据立正公开的文章、视频和《真本事》，帮你找到相关内容、理解观点，再联系自己的处境往下想。{courseEnabled(meta) && '回答也可能引用 AI Builders 教材，点出处可以到课程里看完整讲解。'}回答由AI生成，立正本人没有实时参与。</p>
+      <p className="dialog-intro">它根据立正公开的文章、视频和《真本事》，帮你找到相关内容、理解观点，再联系自己的处境往下想。{courseEnabled(meta) && '回答也可能引用 AI Builders 教材，已购课的同学可以点课节名看完整讲解。'}回答由AI生成，立正本人没有实时参与。</p>
       <div className="about-row"><h3>两种问法</h3><p><b>想明白</b>：解释一个观点、一个判断背后的关系，以及它在什么条件下成立。打开「结合我的处境」，回答会落到你的目标和卡点上。</p><p><b>从哪读起</b>：说一个话题，AI挑出最值得先读的文章和视频，说明各讲什么、从哪篇开始。记得标题或关键词时，直接在lizheng.ai搜索更快。</p></div>
       <div className="about-row"><h3>问得具体一点</h3><p>与其问「我该怎么办」，不如打开「结合我的处境」，说清想达到什么、发生了什么、试过什么，以及你觉得卡在哪里。不用先把问题想得很完美。</p></div>
       <div className="about-row"><h3>把答案带回现实</h3><p>AI可以整理材料、提出假设，但你的具体情况未必在材料里。建议是否适用，要靠你的行动和反馈来判断。也可以直接追问：这个判断成立的条件是什么？</p></div>
@@ -1286,7 +1287,7 @@ function App() {
   const provisional = !!latestWithSources && !latestWithSources.result;
   const sourcesOnly = latestWithSources?.result?.status !== 'answered';
 
-  const selectSource = (id, turnId) => {
+  const selectSource = (id, turnId, options) => {
     setSourceTurn(turnId);
     setSelected(id);
     requestAnimationFrame(() => {
@@ -1298,6 +1299,8 @@ function App() {
         box?.scrollTo({top: rail.offsetTop - box.clientHeight / 2 + rail.clientHeight / 2, behavior: scrollBehavior()});
         return;
       }
+      // A map link already opened the original. Keep the reader's place on return.
+      if (options?.fromMap) return;
       revealSource(inline);
       inline?.scrollIntoView({behavior: scrollBehavior(), block: 'center'});
     });
@@ -1428,8 +1431,9 @@ function App() {
     return deliver(kind, `q-${card.public_id}`, {question: card.question, result: {...answer, status: 'answered'},
       date: card.asked_at ? new Date(card.asked_at) : new Date(), personal: false, other: true, link: cardLink(card)});
   };
-  const selectCardSource = (prefix, id) => {
+  const selectCardSource = (prefix, id, options) => {
     setCardSource(`${prefix}:${id}`);
+    if (options?.fromMap) return;
     requestAnimationFrame(() => {
       const target = document.getElementById(`${prefix}-source-${id}`);
       revealSource(target);
@@ -1931,13 +1935,13 @@ function App() {
             <p className="materials-list"><Phrases text={MATERIALS.guests}/></p>
             {inventoryText(meta?.counts) && <p><Phrases text={inventoryText(meta?.counts)}/>{' '}<a className="inline-link" href={`${LINKS.context}/blob/main/index/solo-videos.md`} target="_blank" rel="noreferrer">主讲文字稿<Ext/></a>{' '}<a className="inline-link" href={`${LINKS.context}/blob/main/index/dialogues.md`} target="_blank" rel="noreferrer">对谈原稿<Ext/></a></p>}
             <p><Phrases text={refinedText(meta?.counts)}/></p>
-            <p><Phrases text={MATERIALS.how}/></p>
+            <p><Phrases text={MATERIALS.how}/>{courseEnabled(meta) && '引用 AI Builders 教材时，已购课的同学可以点课节名，直接读这一节。'}</p>
             <p><a className="inline-link" href={LINKS.context} target="_blank" rel="noreferrer">{MATERIALS.open}<Ext/></a></p>
           </div>
         </section>
         <footer className="footer">
           <p>{courseEnabled(meta) ? 'AI 根据公开资料回答，也可能引用 AI Builders 付费教材。完整课节需有课程权限。' : '回答由AI根据公开材料整理，不是立正本人回复。'}{courseEnabled(meta) ? '公开资料更新于' : '材料更新于'}{meta?.context_date || '…'}。</p>
-          <p><button type="button" className="footer-report" onClick={() => openReport('page')}>{REPORT_COPY.zh.button}</button><a href={LINKS.context} target="_blank" rel="noreferrer">材料开源在GitHub<Ext/></a><a href={LINKS.site} target="_blank" rel="noreferrer">lizheng.ai<Ext/></a></p>
+          <p><button type="button" className="footer-report" onClick={() => openReport('page')}>{REPORT_COPY.zh.button}</button><a href={LINKS.context} target="_blank" rel="noreferrer">在 GitHub 查看公开资料<Ext/></a><a href={LINKS.site} target="_blank" rel="noreferrer">lizheng.ai<Ext/></a></p>
         </footer>
         </div>
       </div> : <><div className="layout" ref={layoutRef}>
@@ -1950,7 +1954,7 @@ function App() {
               const sharing = m.id === lastAnswered?.id;
               const working = busy && last;
               const sources = m.result?.sources || [];
-              const select = id => selectSource(id, m.id);
+              const select = (id, options) => selectSource(id, m.id, options);
               return <article key={m.id} id={`turn-${m.id}`} className="turn">
                 <header className="question">
                   <span className="sr-only">你的问题</span>

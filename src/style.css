@@ -1922,7 +1922,8 @@ main {
 }
 
 .answer-map-done .answer-map-stage {
-  height: clamp(266px, 42vw, 296px);
+  height: clamp(236px, 40vw, 276px);
+  margin-top: -10px;
 }
 
 .answer-map canvas {
@@ -1989,9 +1990,111 @@ main {
   animation: map-pulse 1.6s ease-out infinite;
 }
 
-.answer-map-lead {
-  font-size: 14px;
+.answer-map-done {
+  --map-inset: 18px;
+  --map-gold: #ecd098;
+}
+
+.map-top,
+.map-top button,
+.map-course,
+.map-link {
+  display: flex;
+  align-items: center;
+}
+
+.map-top {
+  position: relative;
+  z-index: 1;
+  justify-content: space-between;
+  padding: 6px var(--map-inset) 0;
+  min-height: 50px;
+  font-size: 15px;
   color: var(--on-forest);
+}
+
+.map-top button {
+  gap: 6px;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--on-forest-2);
+}
+
+.answer-map-done .answer-map-legend {
+  font-size: 12.5px;
+  color: var(--on-forest-2);
+}
+
+.map-course {
+  gap: 7px;
+  padding: 12px 0 4px;
+  border-top: 1px solid rgb(248 241 228 / 18%);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--map-gold);
+}
+
+.map-course span {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.map-link {
+  width: 100%;
+  min-height: 44px;
+  gap: 10px;
+  padding-block: 8px;
+  text-align: left;
+  line-height: 1.55;
+  color: var(--on-forest);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  --mark: #9bd8ac;
+}
+
+.map-link.member {
+  --mark: var(--map-gold);
+}
+
+.map-link + .map-link {
+  border-top: 1px solid rgb(248 241 228 / 10%);
+}
+
+.map-link b {
+  flex: none;
+  min-width: 20px;
+  padding-inline: 3px;
+  text-align: center;
+  border-radius: 5px;
+  line-height: 20px;
+  font-size: 12px;
+  color: var(--forest-2);
+  background: var(--mark);
+}
+
+.map-link small {
+  color: var(--mark);
+  margin-right: 8px;
+  font-size: 12px;
+}
+
+.map-link .ext {
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--mark);
+  flex: none;
+}
+
+.map-link:is(:hover, [aria-current]) span:not(.ext),
+.map-top button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.answer-map :is(button, a):focus-visible {
+  outline-color: var(--on-forest);
 }
 
 .answer-map-counts {
@@ -2005,8 +2108,8 @@ main {
 }
 
 .answer-map-member {
-  margin-left: 0.3em;
-  color: #e2c27c;
+  display: block;
+  color: var(--map-gold);
 }
 
 .answer-map-card i {
@@ -2783,6 +2886,10 @@ main {
   white-space: nowrap;
 }
 
+.source-member.selected {
+  box-shadow: inset 2px 0 0 var(--member-ink);
+}
+
 .source-num.member,
 .cite.member,
 .section-sources button.member {
@@ -2808,6 +2915,17 @@ main {
   font-weight: 600;
   line-height: 1.55;
   color: var(--ink);
+}
+
+.lesson-title {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: 0;
+}
+
+.lesson-title + .source-access-note {
+  margin-top: 0;
 }
 
 .source-title:hover {
@@ -3503,8 +3621,8 @@ main {
     padding: 0 var(--gut) 16px;
   }
 
-  .answer-map-lead {
-    font-size: 13.5px;
+  .answer-map-done {
+    --map-inset: var(--gut);
   }
 }
 

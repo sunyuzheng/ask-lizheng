@@ -5,7 +5,8 @@
 // and a QR code to it (to ask.lizheng.ai when it has none). Loaded only when
 // someone saves an answer.
 import qrcode from 'qrcode-generator';
-import {loadAnswerMap, paintAnswerMap, sourceItem, openableUrl} from './answer-map.js';
+import {loadAnswerMap, paintAnswerMap, openableUrl} from './answer-map.js';
+import {additionalCitations, citationMap, citationTitle} from './citation-map.js';
 import {MARK_PATHS, MARK_TRANSFORM, MARK_VIEWBOX} from './mark.js';
 import {isMembersOnly, isPaidLesson, memberJoinUrl, readerAnswer, sourceAccessNote, sourceTypeLabel} from './source-access.js';
 import {sourceAttributionLabel} from './source-attribution.js';
@@ -81,7 +82,7 @@ function markdownBlocks(md) {
 function units(runs, style) {
   const out = [];
   for (const run of runs) {
-    if (run.cite) { out.push({text: run.cite, cite: true, font: font(700, Math.round(style.size * 0.6))}); continue; }
+    if (run.cite) { out.push({text: run.cite.id.slice(1), cite: true, member: isMembersOnly(run.cite), font: font(700, Math.round(style.size * 0.6))}); continue; }
     const f = font(run.bold ? 700 : style.weight, style.size, style.family);
     const color = run.bold ? style.strong || style.color : style.color;
     for (const m of run.text.matchAll(UNIT)) out.push({text: m[0], space: !!m[2], font: f, color});
@@ -151,8 +152,8 @@ function drawLine(c, line, x, mid, size) {
   for (const u of line) {
     if (u.cite) {
       const h = Math.round(size * 0.72), w = u.w - 4, top = mid - size * 0.62;
-      c.fillStyle = C.greenTint; roundRect(c, x + 2, top, w, h, 5); c.fill();
-      c.fillStyle = C.greenText; c.font = u.font; c.textAlign = 'center';
+      c.fillStyle = u.member ? C.memberTint : C.greenTint; roundRect(c, x + 2, top, w, h, 5); c.fill();
+      c.fillStyle = u.member ? C.member : C.greenText; c.font = u.font; c.textAlign = 'center';
       c.fillText(u.text, x + 2 + w / 2, top + h / 2 + 1);
       c.textAlign = 'left';
     } else {
@@ -242,7 +243,7 @@ function limitsRow(ctx, text, cites) {
 
 function sourceRow(ctx, source, number) {
   const style = {size: 27, weight: 600, color: C.ink};
-  const all = wrap(ctx, units([{text: source.title || ''}], style), INNER - 70);
+  const all = wrap(ctx, units([{text: citationTitle(source) || ''}], style), INNER - 70);
   const titleLines = all.slice(0, 2);
   const access = sourceAccessNote(source);
   const type = sourceTypeLabel(source);
@@ -287,43 +288,60 @@ function sourceRow(ctx, source, number) {
   }};
 }
 
-// The answer map after the summary, as on the page, drawn at the page's proportions and scaled
-// to the image's width. In a PDF each numbered light opens its source; an image cannot be
-// clicked, so it says the numbers are the text's (its QR code opens the map that can be).
-const MAP_W = 600, MAP_H = 300;
+// Use the same grouping and numbers as the page. Only public strokes have
+// timeline positions. Each additional source gets its own row and PDF link.
+const MAP_W = 600, MAP_H = 258;
 function mapRow(map, result, kind) {
-  const sources = (result.sources || []).filter(source => !isPaidLesson(source));
-  const cited = sources.map(source => ({id: source.id, item: sourceItem(map, source)}));
-  if (!cited.some(row => row.item >= 0)) return null;
-  const scale = INNER / MAP_W, mapH = Math.round(MAP_H * scale), h = mapH + 116;
+  const {sources, cited, plotted, lessons, unplaced, label, span} = citationMap(map, result);
+  if (!sources.length) return null;
+  const scale = INNER / MAP_W, mapH = cited.length ? Math.round(MAP_H * scale) : 0;
+  const top = 54, rowH = 52, links = [];
   const art = document.createElement('canvas');
-  const hits = paintAnswerMap(art, map, {live: false, done: true, stage: 'done', candidates: cited, cards: [], cited,
-    sources: new Map(sources.map(source => [source.id, source])), selected: null}, {width: MAP_W, height: MAP_H, scale: scale * 2, font: SANS});
-  const url = new Map(sources.map(source => [source.id, openableUrl(source.url)]).filter(([, value]) => value));
-  const links = kind === 'pdf' ? hits.filter(hit => url.has(hit.id))
-    .map(hit => ({x: PAD + hit.x * scale, y: hit.y * scale, w: hit.w * scale, h: hit.h * scale, url: url.get(hit.id)})) : [];
-  const what = result.status === 'sources-only' ? '找到的材料' : '这条回答引用的';
-  const members = sources.some(isMembersOnly);
-  const years = sources.map(source => Number(source.date?.slice(0, 4))).filter(Boolean);
-  const reach = !years.length ? '' : Math.min(...years) === Math.max(...years) ? `，都在${years[0]}年` : `，从${Math.min(...years)}年到${Math.max(...years)}年`;
-  const lead = `亮着的${sources.length}份是${what}${reach}${kind === 'pdf' ? '。点编号打开原视频或原帖。' : '，编号和正文、出处一致。'}`;
+  if (mapH) {
+    const hits = paintAnswerMap(art, map, {live: false, done: true, stage: 'done', candidates: [], cards: [], cited,
+      sources: new Map(plotted.map(source => [source.id, source])), selected: null}, {width: MAP_W, height: MAP_H, scale: scale * 2, font: SANS});
+    const urls = new Map(plotted.map(source => [source.id, openableUrl(source.url)]));
+    for (const hit of hits) if (kind === 'pdf' && urls.get(hit.id)) {
+      links.push({x: PAD + hit.x * scale, y: top + hit.y * scale, w: hit.w * scale, h: hit.h * scale, url: urls.get(hit.id)});
+    }
+  }
+  const courseTop = top + mapH + unplaced.length * rowH;
+  const rows = [...unplaced, ...lessons].map((source, i) => {
+    const y = top + mapH + i * rowH + (i >= unplaced.length ? rowH : 0);
+    const url = openableUrl(source.url);
+    if (kind === 'pdf' && url) links.push({x: PAD + 24, y, w: INNER - 48, h: rowH, url});
+    return {source, y};
+  });
+  const h = courseTop + (lessons.length ? (lessons.length + 1) * rowH : 0) + 20;
   return {h, links, draw(c, y) {
-    // The forest, a little lighter towards today, as on the page.
     const glow = c.createLinearGradient(PAD, 0, PAD + INNER, 0);
     glow.addColorStop(0, '#0b2f1b'); glow.addColorStop(0.62, C.forest); glow.addColorStop(1, '#1a5132');
     c.fillStyle = glow; roundRect(c, PAD, y, INNER, h, 18); c.fill();
-    c.drawImage(art, PAD, y, INNER, mapH);
     c.textBaseline = 'middle'; c.textAlign = 'left';
-    c.fillStyle = C.onForest; c.font = font(400, 22);
-    c.fillText(lead, PAD + 28, y + mapH + 32);
-    c.font = font(400, 18);
-    const ly = y + mapH + 78;
-    const legend = '每一道细线是一份材料：按主题分行，越往右越新。';
-    c.fillStyle = 'rgba(248,241,228,0.6)'; c.fillText(legend, PAD + 28, ly);
-    if (members) {
-      const x = PAD + 28 + c.measureText(legend).width + 26;
-      c.fillStyle = '#e2c27c'; roundRect(c, x, ly - 7, 18, 14, 4); c.fill();
-      c.fillStyle = 'rgba(248,241,228,0.6)'; c.fillText('会员内容', x + 26, ly);
+    c.fillStyle = C.onForest; c.font = font(600, 25);
+    c.fillText(label, PAD + 28, y + 35);
+    c.font = font(400, 20); c.textAlign = 'right';
+    const hint = kind === 'pdf' ? '点编号打开原文' : '编号与正文一致';
+    const member = plotted.some(isMembersOnly) ? '图上金色编号需会员  ·  ' : '';
+    c.fillText((span ? `图中 ${plotted.length} 份 · ${span}   ` : '') + member + hint, PAD + INNER - 28, y + 35);
+    c.textAlign = 'left';
+    if (mapH) c.drawImage(art, PAD, y + top, INNER, mapH);
+    if (lessons.length) {
+      c.fillStyle = 'rgba(248,241,228,0.2)'; c.fillRect(PAD + 28, y + courseTop, INNER - 56, 2);
+      c.fillStyle = '#ecd098'; c.font = font(600, 23);
+      c.fillText('AI Builders 教材', PAD + 28, y + courseTop + 30);
+      c.textAlign = 'right'; c.font = font(400, 20);
+      c.fillText('已购课可读', PAD + INNER - 28, y + courseTop + 30);
+    }
+    for (const row of rows) {
+      const {source} = row, cy = y + row.y + rowH / 2;
+      c.fillStyle = isMembersOnly(source) ? '#ecd098' : '#9bd8ac';
+      roundRect(c, PAD + 28, cy - 16, 34, 32, 7); c.fill();
+      c.fillStyle = C.forest; c.font = font(700, 20); c.textAlign = 'center';
+      c.fillText(source.id.slice(1), PAD + 45, cy);
+      c.fillStyle = C.onForest; c.font = font(500, 23); c.textAlign = 'left';
+      const type = isPaidLesson(source) ? '' : sourceTypeLabel(source) + ' · ';
+      c.fillText(fitEllipsis(c, type + citationTitle(source), INNER - 106), PAD + 76, cy);
     }
   }};
 }
@@ -360,8 +378,8 @@ function footerRow(link = '', paid = false) {
 }
 
 function layout(ctx, {question, result, date, personal, link, map, kind, other}) {
-  // Number sources 1..n in the shared file; the answer's ids skip sources it did not use.
-  const cites = new Map((result.sources || []).map((s, i) => [s.id, String(i + 1)]));
+  // Never compress gaps left by a missing citation in an older answer.
+  const cites = new Map((result.sources || []).map(s => [s.id, s]));
   const rows = [header(), gap(62)];
   // Someone else's question (別人在问什么, or an answer someone shared) is not the reader's own.
   rows.push(...textRows(ctx, [{text: other ? '有人问' : '你的问题'}], {size: 23, lh: 1.6, weight: 600, color: C.greenText, keep: true}), gap(6));
@@ -375,7 +393,7 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
   for (const block of markdownBlocks(result.summary)) {
     rows.push(...textRows(ctx, inlineRuns(block.text, cites), {size: 32, lh: 1.75, weight: 600, color: C.ink, strong: C.ink}));
   }
-  const mapped = map && mapRow(map, result, kind);
+  const mapped = mapRow(map, result, kind);
   if (mapped) rows.push(gap(40), mapped);
   for (const section of result.sections || []) {
     const kind = section.kind === 'application' && personal ? 'personal' : section.kind;
@@ -386,6 +404,9 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
         {size: 29, lh: 1.85, weight: 400, color: C.ink2, strong: C.ink},
         block.marker ? {indent: 40, marker: block.marker} : {}));
     });
+    const remaining = additionalCitations(section, result.sources || []);
+    if (remaining.length) rows.push(...textRows(ctx, [{text: '出处 '}, ...remaining.map(id => ({cite: cites.get(id)}))],
+      {size: 23, lh: 1.8, weight: 400, color: C.muted}));
   }
   if (result.limitations) rows.push(gap(44), limitsRow(ctx, result.limitations, cites));
   if (result.sources?.length) {
@@ -395,8 +416,8 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
       c.fillStyle = C.faint; c.font = font(400, 21);
       c.fillText(`回答依据的${result.sources.length}份${paid ? '原文' : '公开原文'}`, PAD + 88, y + 28);
     }}, gap(10));
-    result.sources.forEach((source, i) => {
-      rows.push(sourceRow(ctx, source, String(i + 1)));
+    result.sources.forEach(source => {
+      rows.push(sourceRow(ctx, source, source.id.slice(1)));
       if (isMembersOnly(source) && source.text_access === 'public' && source.public_copy_url) {
         const copyRows = textRows(ctx, [{text: `公开文字稿：${plainUrl(source.public_copy_url)}`}], {size: 19, lh: 1.5, weight: 400, color: C.greenText}, {indent: 70});
         rows.push(...copyRows.map(row => ({...row, link: source.public_copy_url})), gap(14));
@@ -547,7 +568,7 @@ async function ensureFonts({question, result}) {
 
 export async function exportAnswer(kind, data) {
   await ensureFonts(data);
-  // The page drew the map already; without its layout the file is the same, without the map.
+  // Without a public layout the citation list still works.
   const map = await loadAnswerMap().catch(() => null);
   const ctx = document.createElement('canvas').getContext('2d');
   const rows = layout(ctx, {...data, result: readerAnswer(data.result), map, kind});
