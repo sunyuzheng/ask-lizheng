@@ -145,6 +145,10 @@ class JoinedStore:
         i = self.course.find(path, document_id)
         return self.public.find(path, document_id) if i is None else self.offset + i
 
+    def at_path(self, path):
+        # Only public release paths may be expanded into a contiguous lesson quotation.
+        return self.public.at_path(path)
+
     def source_fields(self, source_id):
         return self.public.source_fields(source_id)
 

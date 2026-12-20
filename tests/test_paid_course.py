@@ -17,7 +17,7 @@ from server.quota import MemoryQuotaStore
 from server.retrieval import ContextIndex
 from scripts.prepare_paid_course import prepare
 from scripts import deploy_builder, update_context
-from test_backend import answer_for, context_pack, events
+from test_backend import answer_for, context_pack, events, source_file
 from test_quota import enabled, post, get_quota
 from test_ops_records import ops, identity, payload
 
@@ -27,6 +27,28 @@ def export():
     text += "\n蓝砂窑台要如何摆放？" + "另一段合成示例。" * 40
     return dict(version=1, course="ai-builders", lessons=[
         dict(id=11, section=2, title="合成课节", date="2026-11-01", text=text)])
+
+
+def test_joined_retrieval_opens_only_public_paths_for_lesson_windows(context_pack):
+    source_file(context_pack, "corpus/course-lessons", "materials.md", {
+        "id": "lesson-public", "title": "紫杉陶轮的成本", "source_type": "course-lesson",
+        "source_url": "https://example.org/public", "source_family": "public", "author": "Yuzheng Sun",
+        "content_origin": "yuzheng-published-text", "evidence_role": "published-source",
+        "yuzheng_stance_weight": "direct", "rights_scope": "publisher-authorized-course-text",
+        "text_access": "public", "source_visibility": "members-only",
+        "license": "LicenseRef-Lizheng-Reference-Use-1.0",
+    }, "开场。" * 300 + "紫杉陶轮的成本要如何衡量？" + "结束。" * 200)
+    ix = ContextIndex(context_pack)
+    ix.load()
+    joined, _ = course.attach(ix, None, export())
+    for intent in ("understand", "apply", "find"):
+        rows = joined.retrieve("紫杉陶轮的成本和转速", intent=intent, limit=12)
+        public = next(p for p in rows if p.source["url"] == "https://example.org/public")
+        paid = next(p for p in rows if course.is_paid(p))
+        assert "紫杉陶轮的成本" in public.source["excerpt"]
+        assert len(public.source["excerpt"]) <= 500 and len(paid.source["excerpt"]) <= 180
+        assert joined.store.at_path(paid.evidence["source_path"]) == []
+        assert joined.store.at_path(public.evidence["source_path"]) == ix.store.at_path(public.evidence["source_path"])
 
 
 def test_dynamic_projection_changes_with_query_and_preserves_public(context_pack):
