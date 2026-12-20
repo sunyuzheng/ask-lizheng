@@ -1,8 +1,16 @@
 # 调用问问立正
 
-模型凭证留在服务端。网站与其他调用者使用同一问答接口，不直接调用 Builder Space，也不能从请求覆盖模型或系统指令。账号与每日额度默认关闭；启用后所有人每天3次，服务端核验的Founding Member每日不限次。端点受到输入、并发和频率限制，不提供持久对话 ID。
+模型凭证留在服务端。线上网页通过主站同源接口请求回答，主站核验身份后签名转发。客户端不能指定模型、系统指令或会员档位。本地账号和额度控制默认关闭。
 
-2026-10-04已核实的当前处理链：默认`deepseek-v4-flash`通过Builder Space转发至DeepSeek官方API；`text-embedding-3-small`通过同一网关转发至OpenAI。生成请求包含问题、处境、最近最多6轮问题与回答摘要及公开资料；向量请求只包含用于检索的问题、处境及必要时的上一轮问题，并受长度限制。Builder网关只保存用量元数据，不保存问答正文；本产品问答存档仍由Upstash承担。未发现本应用调用Tavily或网络搜索工具。更换模型或处理方时，须同步App同意披露、隐私政策和本机同意版本，不能据模型名推断未核实的服务保护承诺。
+回答模型与检索分开调用。默认`deepseek-v4-flash`通过Builder Space转发至DeepSeek官方API；`text-embedding-3-small`通过同一网关转发至OpenAI。生成请求包含问题、处境、最近最多6轮问题与回答摘要及选出的资料，符合条件时也会包含相关教材片段；向量请求只包含用于检索的问题、处境及必要时的上一轮问题，并受长度限制。Builder网关只保存用量元数据，不保存问答正文；本产品问答存档仍由Upstash承担。未发现本应用调用Tavily或网络搜索工具。更换模型或处理方时，须同步App同意披露、隐私政策和本机同意版本，不能据模型名推断未核实的服务保护承诺。
+
+## 提问次数和速率限制
+
+普通浏览器每天 3 次成功回答，符合条件的网页分享每天可返还一次。经核验的 Founding Member 不受每日次数限制。北京时间零点重置。短时请求频率和并发另算，见[额度与限流表](ACCOUNT_QUOTAS.md#短时限流和网络保护)。
+
+- `429 quota_exhausted` 表示当日额度用完，读取 `reset_at`。带 `scope: network` 时是共享网络的上限。
+- `429 rate_limited` 表示短时请求太密集。Builder 返回 `Retry-After: 60`，主站转发时可能没有这个头。
+- `503` 可能表示没有空闲并发槽或依赖不可用。转发层已开始发送心跳时，拒绝信息也可能在 SSE 的 `error` 事件内。客户端应检查最终事件，保留问题并由读者决定是否重试。
 
 ## 问一个问题
 
@@ -12,9 +20,9 @@ curl -N http://127.0.0.1:8000/api/ask \
   -d '{"question":"跟着 AI 做出工具，换个需求就不会了，怎样练自己的判断？","intent":"apply","context":"希望能自己诊断问题，不打算手写每行代码。","history":[]}'
 ```
 
-上线后把 localhost 换成正式站点地址。`intent` 可用 `understand`、`apply`、`find`；`context` 和 `history` 选填。问题最长 2000 字符，背景最长 2500 字符，历史最多六轮，每轮只有 question（2000 字符）和 summary（1500 字符）。整个请求最大 80 KB。历史由调用者提供，服务端将其视为未核实的上下文；新的明确主题会重新检索。
+此示例用于本地。线上页面有身份、额度和公开存档告知，直接向生产提问会产生真实记录。`intent` 可用 `understand`、`apply`、`find`；`context` 和 `history` 选填。问题最长 2000 字符，背景最长 2500 字符，历史最多六轮，每轮只有 question（2000 字符）和 summary（1500 字符）。整个请求最大 80 KB。历史由调用者提供，服务端将其视为未核实的上下文；新的明确主题会重新检索。
 
-2026-10-04本地审核修复候选：App在单独披露和取得同意后，附上`ai_consent_model`（1–128字符），表示用户同意的回答模型。它不能用来选择模型。服务端在预留额度、存档或发送给AI前比对当前模型；不匹配返回HTTP409和`{"code":"ai_consent_changed","model":"当前模型"}`，客户端展示新模型并重新征求同意。请求一旦通过比对，本次生成和记录固定用捕获的模型；同意字段不会发给模型。旧浏览器请求不带该字段仍可调用。发布时须先部署支持该字段的后端，再同步个人站提供的App前端；第三方处理方与同等保护材料未确认前，不发布此候选。
+App在单独披露和取得同意后，附上`ai_consent_model`（1–128字符），表示用户同意的回答模型。它不能用来选择模型。服务端在预留额度、存档或发送给AI前比对当前模型；不匹配返回HTTP409和`{"code":"ai_consent_changed","model":"当前模型"}`，客户端展示新模型并重新征求同意。请求一旦通过比对，本次生成和记录固定用捕获的模型；同意字段不会发给模型。旧浏览器请求不带该字段仍可调用。
 
 2026-11-22起没有备用模型：`/api/meta` 不再带 `backup_model`（2026-10-15 到 2026-11-22 曾为 `gpt-5`）。这之前打开的 App 页面还会在请求里附 `ai_consent_backup`（1–128字符），服务端照收、不使用。两个同意字段都不发给模型。
 
@@ -63,20 +71,26 @@ sections 含 heading、body、source_ids，以及 source / synthesis / applicati
 
 partial 每次是当前草稿的快照：已写完的总结句和完整段落，调用者应替换前一个快照、按 ID 合并来源。模型按 status、summary、sections 的顺序写，所以第一个 partial 通常只有总结句（2026-11-10 起；此前总结句要等 result），`sections` 为空数组，`sources` 只含总结句角标指向的出处，没有角标时为空；之后每写完一段再发一次，仍带着总结句。服务器只显示已读到 answered 状态之后的总结句和完整段落，并对总结句、逐段执行与最终回答相同的长度、来源编号、目录条目、链接和引文检查，措辞整理也相同（编号当名字时换成标题、角标移到句号前）；总结句没通过就不带 `summary` 字段，照旧等 result，已通过的段落仍照发。这不是对论断事实正确性的保证，也不代表整份回答已经通过校验：总结句先到时，支撑它的段落还没写完。若模型不按提示先输出 status，可能没有提前的总结句或段落，但最终回答仍会校验。repairing 时撤回暂存的总结句和段落，result 时以最终回答与最终来源替换；停止、断流或超时时不把 partial 当成功，保留问题和可阅读的材料。不会转发或保存 provider 的原始 reasoning_content。
 
-status 还有 clarify（缺少实质条件）、unsupported（资料不支持）和 sources-only（找到材料，但未连接模型、服务故障或仅有目录）。服务失败的 sources-only 仍可正常阅读原文。无法读取资料或处理请求时返回 error 事件。校验、频率与并发拒绝在 SSE 开始前返回 HTTP 422 / 413 / 429 / 503；429 带 Retry-After。调用者应处理停止、断线和未收到最终事件，不能把一条 progress 当成功。
+status 还有 clarify（缺少实质条件）、unsupported（资料不支持）和 sources-only（找到材料，但未连接模型、服务故障或仅有目录）。服务失败的 sources-only 仍可正常阅读原文。无法读取资料或处理请求时返回 error 事件。校验、频率与并发拒绝在 SSE 开始前返回 HTTP 422 / 413 / 429 / 503。调用者应处理停止、断线和未收到最终事件，不能把一条 progress 当成功。
 
 语义匹配与模型等待期间，每 5 秒发送约 16KB 的标准 SSE 注释作为保活，并在整理回答阶段主动冲刷思路摘要，避免中间代理缓冲较小的数据包；注释不代表新的进度或思考。响应使用 no-store,no-transform。客户端应忽略注释，保留未完成问题与已有材料。模型故障的 sources-only 带 retryable:true 与固定 failure_code；用户明确重试后才重新发起请求。主页转发层在 100 秒期限或断流时返回 relay_timeout / upstream_stream_interrupted，客户端另设 110 秒期限并取消上游。重试在原回合进行，沿用内存中的原问题、背景、意图和历史，不自动追加或反复调用模型。
 
-sources 事件另带 `candidates`：这次交给模型的全部候选材料（sources 只列前5份），每项是编号和材料在资料库里的位置，即 `corpus/` 下去掉扩展名的路径（`{"id":"S1","key":"videos/20250211-Y20_JOyMs3k"}`）；approach 另带 `cards`：这次用到的判断卡，含 id、title 和它所依据的候选编号 `source_ids`。页面用两者在材料地图上点亮对应的材料和判断卡。它们只在流里，不进 result，也不进存档；sources 里每份来源本身的字段不变。
+sources 事件另带 `candidates`：本次可在公开地图上定位的候选材料（sources 只列前5份），每项是编号和材料在资料库里的位置，即 `corpus/` 下去掉扩展名的路径（`{"id":"S1","key":"videos/20250211-Y20_JOyMs3k"}`）；approach 另带 `cards`：这次用到的判断卡，含 id、title 和它所依据的候选编号 `source_ids`。页面用两者在材料地图上点亮对应的材料和判断卡。它们只在流里，不进 result，也不进存档；sources 里每份来源本身的字段不变。
 
 `GET /api/search` 和 SSE 的最终 `result` 可带顶层 `editions`，按本次返回的出处编号（例如 `S1`）查找同一作品的其他版本。每项含 `url`、`platform`、`title`。没有对应版本时可省略。它只供读者跳转，不参与引用编号，其他平台的链接不沿用原视频的时间点。候选、部分回答、归档和分享页都不要求此字段。
 
+## 教材引用与已保存的回答
+
+签名通过、有额度预留、已开始归档，且页面已完成 `query_log_notice: "v4"` 和 `paid_course_notice: "v1"` 的告知时，服务可联合检索[私有教材](PAID_COURSE.md)。仅传字段不能绕过核验。教材参与时保留进度和公开候选，暂缓草稿，最终回答以 `result.sources` 为准。
+
+付费教材的标记包括 `source_type: "course-lesson"`、`source_visibility: "members-only"`、`membership_platform: "circle"` 和 `text_access: "excerpt-only"`，还须校验原课节链接。部分会员课有单独授权的公开文字稿，不能只按类型或标题判断。分享页不附教材短引。按该回答保存的编号展示课节，不补造公开副本、坐标或其他版本。
+
 ## 查看资料与状态
 
-`GET /api/answer-map` 返回材料地图的布局（`data/answer-map.json`，由 `scripts/build_answer_map.py` 从语料和语义索引生成，每次资料更新时重建）：`keys` 是每份材料的位置（同上），同序的 `kinds`、`t`、`r`、`g`、`d` 依次是它的形式、方向（万分之一圈，旧的圆盘画法用）、离中心的距离（千分之一，越远越新，旧画法用）、主题序号和发表日期（距2020-01-01的天数，时间长卷用）；`topics` 是各主题的名字和所占角度，`years` 是最里和最外的年份，`cards` 是判断卡的方向和所依据材料的序号，`release` 是它对应的 Open Context 提交。约75KB，请求带 `Accept-Encoding: gzip` 时约27KB。它对所有人都一样：`Cache-Control: public, max-age=600, s-maxage=3600, stale-while-revalidate=604800`，网络边缘保存一小时，服务睡着时先给旧的，资料更新后一小时内换新。页面不直接连这里：ask.lizheng.ai 的 `/api/answer-map` 和 lizheng.ai 的 `/api/ask-lizheng/answer-map` 都由 lizheng.ai 的函数 `api/ask-lizheng-answer-map.ts` 来取、按同样的设置缓存（直接把请求转给这里时 Vercel 不缓存，2026-10-13 上线时试过）。
+`GET /api/answer-map` 只返回公开材料地图的布局（`data/answer-map.json`，由 `scripts/build_answer_map.py` 从语料和语义索引生成，每次资料更新时重建）：`keys` 是每份材料的位置（同上），同序的 `kinds`、`t`、`r`、`g`、`d` 依次是它的形式、方向（万分之一圈，旧的圆盘画法用）、离中心的距离（千分之一，越远越新，旧画法用）、主题序号和发表日期（距2020-01-01的天数，时间长卷用）；`topics` 是各主题的名字和所占角度，`years` 是最里和最外的年份，`cards` 是判断卡的方向和所依据材料的序号，`release` 是它对应的 Open Context 提交。约75KB，请求带 `Accept-Encoding: gzip` 时约27KB。它对所有人都一样：`Cache-Control: public, max-age=600, s-maxage=3600, stale-while-revalidate=604800`，网络边缘保存一小时，服务睡着时先给旧的，资料更新后一小时内换新。页面不直接连这里：ask.lizheng.ai 的 `/api/answer-map` 和 lizheng.ai 的 `/api/ask-lizheng/answer-map` 都由 lizheng.ai 的函数 `api/ask-lizheng-answer-map.ts` 来取、按同样的设置缓存（直接把请求转给这里时 Vercel 不缓存，2026-10-13 上线时试过）。
 
 
-`GET /api/search?q=...` 提供无需生成回答的词法与判断卡检索，适合找原文。`GET /api/meta` 返回公开资料版本、收录数量、model_ready、semantic_ready 和 mode；`GET /health` 在资料未就绪时返回 503。
+`GET /api/search?q=...` 提供无需生成回答的词法与判断卡检索，适合找原文。`GET /api/meta` 返回公开资料版本、收录数量、model_ready、semantic_ready 和 mode。启用私有教材时，另看 `paid_course_ready` 与 `paid_course_semantic_ready`。这些状态不证明某次回答引用了教材。`GET /health` 在资料未就绪时返回 503。
 
 ## 服务端怎样调用 Builder
 
