@@ -292,7 +292,7 @@ def test_same_source_check_signs_an_invalid_body_with_the_derived_key(monkeypatc
 def test_repository_settings_are_the_live_configuration(tmp_path):
     review = deploy.settings_review(COMMIT)
     assert review == deploy.build_review(expected_commit=COMMIT, enable_quota=True, enable_query_log=True, enable_ops=True,
-                                         model="deepseek-v4-flash")
+                                         enable_paid_course=True, model="deepseek-v4-flash")
     for bad in ({"model": "deepseek-v4-flash"}, {"model": "other", "enable_quota": True, "enable_query_log": True, "enable_ops": True},
                 {"model": "deepseek-v4-flash", "enable_quota": "true", "enable_query_log": True, "enable_ops": True}):
         path = tmp_path / "settings.json"
@@ -306,4 +306,5 @@ def test_settings_flag_reviews_without_credentials_and_excludes_other_flags(monk
     assert deploy.main(["--from-settings", "--expected-commit", COMMIT]) == 0
     output = capsys.readouterr().out
     assert '"ASK_OPS_ENABLED": "true"' in output and '"AI_MODEL": "deepseek-v4-flash"' in output
+    assert '"ASK_PAID_COURSE_ENABLED": "true"' in output
     assert deploy.main(["--from-settings", "--enable-quota"]) == 2

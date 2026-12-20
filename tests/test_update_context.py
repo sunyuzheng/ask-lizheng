@@ -18,7 +18,8 @@ LOCK = {"source_commit": OLD, "release_manifest_sha256": "1" * 64, "files": 10}
 NEWER = {"source_commit": NEW, "release_manifest_sha256": "2" * 64, "files": 11}
 SETTINGS = json.loads((PROJECT / "config" / "builder-deploy.json").read_text())
 LIVE = {"model": SETTINGS["model"], "query_logging": {"enabled": SETTINGS["enable_query_log"]},
-        "ops_logging": {"enabled": SETTINGS["enable_ops"]}}
+        "ops_logging": {"enabled": SETTINGS["enable_ops"]},
+        "paid_course_ready": True, "paid_course_semantic_ready": True}
 
 
 @pytest.mark.parametrize("upstream, live, force, expected", [
@@ -48,6 +49,7 @@ def test_steps_without_a_credential_never_see_one(monkeypatch):
 
 @pytest.mark.parametrize("meta, same", [
     (LIVE, True),
+    ({k: v for k, v in LIVE.items() if not k.startswith("paid_course_")}, False),
     ({**LIVE, "model": "grok-4.5"}, False),
     ({**LIVE, "ops_logging": {"enabled": not SETTINGS["enable_ops"]}}, False),
     ({"model": SETTINGS["model"]}, False),
@@ -59,7 +61,7 @@ def test_live_settings_must_match_the_repository(meta, same):
 @pytest.mark.parametrize("bad", [
     {"context_commit": OLD}, {"context_release": "old"}, {"semantic_ready": False}, {"model_ready": False},
     {"answer_engine_sha256": "a" * 64}, {"model": "another-model"}, {"reasoning_effort": "unexpected"},
-    {"ops_logging": {"enabled": False}},
+    {"ops_logging": {"enabled": False}}, {"paid_course_ready": False},
 ])
 def test_wait_live_checks_actual_engine_and_release(monkeypatch, bad):
     engine = {"answer_engine_sha256": "b" * 64, "reasoning_effort": "low"}
