@@ -10,11 +10,15 @@
 | `data/context/`：[立正 Open Context](https://github.com/sunyuzheng/lizheng-open-context) 的哈希校验副本 | 每个文件沿用 Open Context 的许可，见 [`data/context/LICENSE.md`](data/context/LICENSE.md)：立正的文字是 CC BY 4.0；《真本事》课程文字稿和会员视频对话字幕是立正参考使用许可；其他作者的作品保留原作者的权利；目录数据是 CC0 |
 | `data/semantic/`：从 `data/context/` 的文字算出的检索向量 | 跟随对应原文的许可，只用于检索 |
 
+AI Builders 付费教材及其私有索引不包含在仓库里。本仓库的许可不授予教材的再发布权。
+
 MIT 许可只覆盖程序和文档，不覆盖 `data/` 里的资料。「立正」「问问立正」「超线性学院」等名称和标识也不在任何许可之内；基于本仓库做的产品不能暗示是立正官方出品或得到他的认可。
 
 ---
 
 ## English
+
+The paid AI Builders course and its private indexes are excluded. No license to redistribute that material is granted here.
 
 This repository contains two things: the Ask Lizheng application, and a copy of the material it searches when answering. They are licensed differently.
 

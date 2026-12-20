@@ -110,7 +110,10 @@ def evidence_annotation(passage) -> dict:
     speaker = e.get("speaker_name") or source.get("speaker_name")
     sid, status = e.get("speaker_id", ""), e.get("speaker_status", "")
     act = e.get("speech_act", "")
-    if passage.discovery:
+    if source.get("text_access") == "excerpt-only":
+        basis = "AI Builders 课程团队的付费教材，适用于教学内容"
+        notes.append("不能据此判断当前售价、时长或购买权益。全文需相应课程权限。")
+    elif passage.discovery:
         basis = "仅用于发现资料，无正文立场依据"
     elif e.get("dialogue_units"):
         basis = "连续原始对话；每段分别标注说话人、归属方法与言语行为"
@@ -169,6 +172,9 @@ def placed_fact_notes(evidence) -> list[str]:
 
 def model_evidence(passage) -> dict:
     attribution = evidence_annotation(passage)
+    if passage.source.get("text_access") == "excerpt-only":
+        # Only the server needs the canonical lesson URL.
+        attribution["source_family"] = passage.source["id"]
     note = passage.source.get("attribution_note", "")
     if note and note not in attribution["notes"]:
         attribution["notes"].append(note)

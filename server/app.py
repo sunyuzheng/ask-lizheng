@@ -32,6 +32,7 @@ from .answer_contract import VERSION as ANSWER_CONTRACT_VERSION, engine_fingerpr
 from .retrieval import ContextIndex
 from .admission import AdmissionError, HEADER
 from .quota import QuotaAdmission
+from . import paid_course
 from .query_records import QueryRecorder
 from .ops_records import OpsRecorder, archived_answer, share_word
 from .curate import CURATE_BODY_LIMIT, CURATE_HEADER, CurateRequest, curate_question, verify_curate_proof
@@ -69,6 +70,7 @@ class AskRequest(BaseModel):
     context: str = Field(default="", max_length=2500)
     intent: Intent = "understand"
     history: list[HistoryItem] = Field(default_factory=list, max_length=6)
+    paid_course_notice: Literal["v1"] | None = None
     ai_consent_model: str | None = Field(default=None, min_length=1, max_length=128)
     # App pages loaded before 2026-11-22 send the backup model their consent named. There is no
     # backup model any more: the field is accepted and ignored.
@@ -208,9 +210,19 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                                              transport=query_record_transport) as record_client:
                     application.state.query_records = QueryRecorder(record_client)
                     application.state.ops_records = OpsRecorder(record_client)
+                    application.state.course = None
+                    application.state.course_enabled = os.getenv("ASK_PAID_COURSE_ENABLED") == "true"
+                    async def load_course():
+                        application.state.course = await paid_course.load(index, application.state.semantic, os.getenv("AI_BUILDER_TOKEN", ""))
+                    loader = None
+                    if application.state.course_enabled and index.documents and ops_ready():
+                        loader = asyncio.create_task(load_course())
                     try:
                         yield
                     finally:
+                        if loader is not None:
+                            loader.cancel()
+                            await asyncio.gather(loader, return_exceptions=True)
                         await application.state.query_records.close()
 
     application = FastAPI(title="Ask Lizheng", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -283,7 +295,10 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
     async def metadata():
         ready = bool(os.getenv("AI_BUILDER_TOKEN"))
         model = os.getenv("AI_MODEL", DEFAULT_MODEL)
-        return {**application.state.index.metadata(), "model_ready": ready, "semantic_ready": application.state.semantic.ready,
+        course = application.state.course
+        course_status = {"paid_course_ready": course is not None,
+                         "paid_course_semantic_ready": bool(course and course[1] is not application.state.semantic)} if application.state.course_enabled else {}
+        return {**application.state.index.metadata(), **course_status, "model_ready": ready, "semantic_ready": application.state.semantic.ready,
                 "answer_contract_version": ANSWER_CONTRACT_VERSION, "answer_engine_sha256": engine_fingerprint(),
                 "model": model, "reasoning_effort": model_options(model).get("reasoning_effort"), "mode": "live" if ready else "search-only",
                 "query_logging": {"enabled": bool(application.state.query_records.secret and application.state.quota.enabled and application.state.quota.ready), "retention_days": 30},
@@ -380,6 +395,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
 
         generation_task = None
         quota_finished = False
+        restricted_attempted = False
         resources_released = False
         slot_released = False
         record_created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -457,7 +473,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                                 pass
             finally:
                 release_slot()
-                if ops_record_id is not None and not archive_confirmed:
+                if ops_record_id is not None and not archive_confirmed and not restricted_attempted:
                     # Once start was attempted, its acknowledgement may have
                     # been lost. An idempotent finish also resolves that case.
                     with anyio.CancelScope(shield=True):
@@ -491,22 +507,34 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
 
         async def events():
             nonlocal generation_task, record_status, record_answer, record_error_code, answer_slug
+            private_used = False
             async def settled_result(result):
-                nonlocal quota_finished, record_status, record_answer, record_error_code
+                nonlocal quota_finished, record_status, record_answer, record_error_code, restricted_attempted
+                # A v4 archive is itself a reader surface. Check cancellation
+                # before capturing. Once acknowledged, complete settlement even
+                # on disconnect. Failed writes still follow the refund contract.
+                restricted = private_used and result["status"] == "answered"
+                if restricted:
+                    await anyio.lowlevel.checkpoint_if_cancelled()
                 if ops_record_id is not None:
                     capture_answer(result)
+                    restricted_attempted = restricted
                     # Generation is over; durable storage must not occupy one
                     # of the scarce model/retrieval slots while awaiting ACK.
                     release_slot()
                     with anyio.CancelScope(shield=True):
-                        if not await finish_archive():
+                        if not await finish_archive() and not (restricted and await finish_archive()):
                             raise AdmissionError("answer_archive_failed", 503)
+                        if restricted:
+                            quota = await application.state.quota.finish(reservation, True)
+                            quota_finished = True
                     # A disconnect may have arrived while the archive ACK was
                     # shielded. Observe it before a synchronous/local quota
                     # implementation can commit without an async checkpoint.
                     await anyio.lowlevel.checkpoint_if_cancelled()
-                quota = await application.state.quota.finish(reservation, result["status"] == "answered")
-                quota_finished = True
+                if not quota_finished:
+                    quota = await application.state.quota.finish(reservation, result["status"] == "answered")
+                    quota_finished = True
                 record_status = result["status"]
                 final = {**result, "quota": quota} if quota is not None else result
                 # An answer kept under the v4 notice: its page, and what the asking page needs to share it.
@@ -521,8 +549,12 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 if clarification:
                     yield sse("result", await settled_result(clarification))
                     return
-                yield sse("progress", {"stage": "retrieving", "message": "正在查找相关公开材料…"}) + STREAM_HEARTBEAT
                 token = os.getenv("AI_BUILDER_TOKEN", "")
+                course = application.state.course if (token and principal and reservation is not None
+                    and ops_record_id and payload.query_log_notice == "v4" and payload.paid_course_notice == "v1" and ops_ready()) else None
+                answer_index, semantic_index = course or (application.state.index, application.state.semantic)
+                message = "正在查找相关材料…" if course else "正在查找相关公开材料…"
+                yield sse("progress", {"stage": "retrieving", "message": message}) + STREAM_HEARTBEAT
                 lookup = application.state.index.factual_lookup(payload.question, payload.context, payload.history, intent=payload.intent)
                 if lookup is not None:
                     passages, semantic_candidates = lookup.passages, []
@@ -532,7 +564,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         semantic_query += "\n" + payload.history[-1].question
                     # Start the network lookup alongside local retrieval. Readers
                     # can open actual public excerpts without waiting on either AI call.
-                    semantic_task = asyncio.create_task(application.state.semantic.candidates(application.state.provider, token, semantic_query))
+                    semantic_task = asyncio.create_task(semantic_index.candidates(application.state.provider, token, semantic_query))
                     try:
                         passages = await asyncio.to_thread(application.state.index.retrieve, payload.question, payload.context, payload.history, 12, intent=payload.intent)
                         if passages:
@@ -550,9 +582,10 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         if not semantic_task.done():
                             semantic_task.cancel()
                         await asyncio.gather(semantic_task, return_exceptions=True)
-                    if semantic_candidates:
-                        passages = await asyncio.to_thread(application.state.index.retrieve, payload.question, payload.context, payload.history, 12, semantic_candidates, intent=payload.intent)
-                yield sse("sources", {"phase": "matched", "provisional": True, "sources": [passage.source for passage in passages[:5]], "candidates": map_candidates(passages)})
+                    if semantic_candidates or course:
+                        passages = await asyncio.to_thread(answer_index.retrieve, payload.question, payload.context, payload.history, 12, semantic_candidates, intent=payload.intent)
+                visible = paid_course.public_only(passages)
+                yield sse("sources", {"phase": "matched", "provisional": True, "sources": [passage.source for passage in visible[:5]], "candidates": map_candidates(visible)})
                 if await request.is_disconnected():
                     return
                 if not application.state.index.documents:
@@ -565,7 +598,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                     application.state.index.retrieval_query(payload.question, payload.history)) if payload.intent == "find" else set()
                 if named:
                     people = sorted(application.state.index.entity_label(identity) for identity in named)
-                    yield sse("result", await settled_result(guest_reading_result(passages, people)))
+                    yield sse("result", await settled_result(guest_reading_result(visible, people)))
                     return
                 if lookup is not None and lookup.gap:
                     reason = "当前一手资料不足以完整回答这个问题。"
@@ -592,20 +625,23 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 try:
                     updates = asyncio.Queue()
                     async def partial(value):
-                        await updates.put({"_event": "partial", **value})
+                        if not private_used:
+                            await updates.put({"_event": "partial", **value})
                     async def generate():
-                        nonlocal passages
+                        nonlocal passages, private_used
                         try:
                             deadline = time.monotonic() + ANSWER_BUDGET_SECONDS
-                            answer_request = payload.model_dump(exclude={"query_log_notice", "conversation_id", "ai_consent_model", "ai_consent_backup"})
+                            answer_request = payload.model_dump(exclude={"query_log_notice", "paid_course_notice", "conversation_id", "ai_consent_model", "ai_consent_backup"})
                             if lookup is None:
                                 passages = await select_evidence(application.state.provider, token, current_model, answer_request, passages)
+                            shown = paid_course.public_only(passages)
+                            private_used = len(shown) != len(passages)
                             await updates.put({"_event": "sources", "phase": "matched", "provisional": True,
-                                               "sources": [p.source for p in passages[:5]], "candidates": map_candidates(passages)})
+                                               "sources": [p.source for p in shown[:5]], "candidates": map_candidates(shown)})
                             if not passages:
                                 return empty_answer()
-                            cards = [] if lookup is not None else application.state.index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
-                            await updates.put({"_event": "approach", **answer_approach(payload.intent, passages, cards)})
+                            cards = [] if lookup is not None else answer_index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
+                            await updates.put({"_event": "approach", **answer_approach(payload.intent, shown, cards)})
                             await updates.put({"stage": "thinking", "message": f"已选出 {len(passages)} 个相关片段，正在根据原文整理回答…"})
                             return await generate_answer(application.state.provider, token, current_model, {**answer_request, "reasoning_cards": cards}, passages, on_progress=updates.put, on_partial=partial, deadline=deadline)
                         finally:
@@ -623,11 +659,17 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         yield sse(event, update) + (STREAM_HEARTBEAT if event == "partial" else "")
                     answer = await generation_task
                     answer_slug = answer.slug
-                    result = assemble_answer(answer, passages)
+                    if private_used and answer.status != "answered":
+                        result = unsupported_result(paid_course.public_only(passages))
+                    else:
+                        result = assemble_answer(answer, passages)
+                        if private_used and paid_course.copied_window(result, passages):
+                            raise ProviderFailure("invalid_answer")
                 except ProviderFailure as exc:
-                    result = sources_only(passages, FAILURES[exc.code], payload.intent)
+                    result = sources_only(paid_course.public_only(passages), FAILURES[exc.code], payload.intent)
                     result.update(retryable=True, failure_code=exc.code)
-                capture_answer(result)
+                if not private_used:
+                    capture_answer(result)
                 if not await request.is_disconnected():
                     yield sse("result", await settled_result(result))
             except asyncio.CancelledError:

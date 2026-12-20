@@ -7,7 +7,7 @@
 import qrcode from 'qrcode-generator';
 import {loadAnswerMap, paintAnswerMap, sourceItem, openableUrl} from './answer-map.js';
 import {MARK_PATHS, MARK_TRANSFORM, MARK_VIEWBOX} from './mark.js';
-import {isMembersOnly, memberJoinUrl, sourceAccessNote, sourceTypeLabel} from './source-access.js';
+import {isMembersOnly, isPaidLesson, memberJoinUrl, readerAnswer, sourceAccessNote, sourceTypeLabel} from './source-access.js';
 import {sourceAttributionLabel} from './source-attribution.js';
 
 const SITE = 'https://ask.lizheng.ai/';
@@ -292,7 +292,7 @@ function sourceRow(ctx, source, number) {
 // clicked, so it says the numbers are the text's (its QR code opens the map that can be).
 const MAP_W = 600, MAP_H = 300;
 function mapRow(map, result, kind) {
-  const sources = result.sources || [];
+  const sources = (result.sources || []).filter(source => !isPaidLesson(source));
   const cited = sources.map(source => ({id: source.id, item: sourceItem(map, source)}));
   if (!cited.some(row => row.item >= 0)) return null;
   const scale = INNER / MAP_W, mapH = Math.round(MAP_H * scale), h = mapH + 116;
@@ -329,7 +329,7 @@ function mapRow(map, result, kind) {
 }
 
 // The footer's QR code opens this answer's own page when it has one, otherwise the place to ask.
-function footerRow(link = '') {
+function footerRow(link = '', paid = false) {
   const h = 260;
   const qr = qrcode(0, 'M');
   qr.addData(link || SITE);
@@ -342,7 +342,7 @@ function footerRow(link = '') {
     c.fillStyle = C.ink; c.font = font(900, 32, SERIF); c.fillText('问问立正', PAD + 78 + 18, y + 76);
     c.fillStyle = C.ink2; c.font = font(400, 25); c.fillText(link ? link.replace(/^https:\/\//, '') : '在 ask.lizheng.ai 问你自己的问题', PAD, y + 138);
     c.fillStyle = C.muted; c.font = font(400, 19);
-    c.fillText('AI根据立正公开的文章和视频整理，不是本人实时回复；', PAD, y + 182);
+    c.fillText(paid ? 'AI整理，不是本人实时回复。' : 'AI根据立正公开的文章和视频整理，不是本人实时回复；', PAD, y + 182);
     c.fillText('重要的判断，请回到原文核对。', PAD, y + 210);
     const size = 168, n = qr.getModuleCount(), cell = size / (n + 4);
     const qx = W - PAD - size, qy = y + 34;
@@ -367,7 +367,9 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
   rows.push(...textRows(ctx, [{text: other ? '有人问' : '你的问题'}], {size: 23, lh: 1.6, weight: 600, color: C.greenText, keep: true}), gap(6));
   rows.push(...textRows(ctx, [{text: question}], {size: 44, lh: 1.5, weight: 700, family: SERIF, color: C.ink}));
   const day = `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
-  const meta = result.status === 'sources-only' ? `找到的公开材料 · ${day}` : `AI根据立正公开的文章和视频整理 · ${day}`;
+  const paid = result.sources?.some(isPaidLesson);
+  const label = result.status === 'sources-only' ? (paid ? '找到的材料' : '找到的公开材料') : (paid ? 'AI整理' : 'AI根据立正公开的文章和视频整理');
+  const meta = `${label} · ${day}`;
   rows.push(gap(14), ...textRows(ctx, [{text: meta}], {size: 21, lh: 1.6, weight: 400, color: C.faint}));
   rows.push(gap(30), {h: 2, draw(c, y) { c.fillStyle = C.line; c.fillRect(PAD, y, INNER, 2); }}, gap(34));
   for (const block of markdownBlocks(result.summary)) {
@@ -391,7 +393,7 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
       c.textBaseline = 'middle';
       c.fillStyle = C.ink; c.font = font(700, 34, SERIF); c.fillText('出处', PAD, y + 26);
       c.fillStyle = C.faint; c.font = font(400, 21);
-      c.fillText(`回答依据的${result.sources.length}份公开原文`, PAD + 88, y + 28);
+      c.fillText(`回答依据的${result.sources.length}份${paid ? '原文' : '公开原文'}`, PAD + 88, y + 28);
     }}, gap(10));
     result.sources.forEach((source, i) => {
       rows.push(sourceRow(ctx, source, String(i + 1)));
@@ -406,7 +408,7 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
       rows.push(gap(12), ...joinRows.map(row => ({...row, link: join})));
     }
   }
-  rows.push(gap(56), footerRow(link));
+  rows.push(gap(56), footerRow(link, paid));
   return rows;
 }
 
@@ -548,7 +550,7 @@ export async function exportAnswer(kind, data) {
   // The page drew the map already; without its layout the file is the same, without the map.
   const map = await loadAnswerMap().catch(() => null);
   const ctx = document.createElement('canvas').getContext('2d');
-  const rows = layout(ctx, {...data, map, kind});
+  const rows = layout(ctx, {...data, result: readerAnswer(data.result), map, kind});
   const base = `问问立正-${data.question.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 18) || '回答'}`;
   if (kind === 'png') return {blob: await toBlob(renderLong(rows), 'image/png'), name: `${base}.png`, type: 'image/png'};
   const pages = renderPages(rows, data.question);

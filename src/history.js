@@ -9,6 +9,7 @@
 // (conversation_id, so a follow-up asked after reopening it goes on the same page) and that page.
 // Entries kept before then were one question each: each reads as a conversation of one.
 import {isAnswerPage} from './share-link.js';
+import {readerSource} from './source-access.js';
 
 const KEY = 'ask-history-v1';
 // About 50 conversations fit well inside what a browser keeps for one site (a few megabytes).
@@ -29,7 +30,7 @@ function result(value) {
     status: 'answered',
     summary: value.summary,
     sections: value.sections.filter(section => section && typeof section.heading === 'string' && typeof section.body === 'string'),
-    sources: value.sources.filter(source => source && typeof source.id === 'string' && typeof source.url === 'string'),
+    sources: value.sources.map(readerSource).filter(source => source && typeof source.id === 'string' && typeof source.url === 'string'),
     limitations: typeof value.limitations === 'string' ? value.limitations : '',
     followups: strings(value.followups),
     // Lets the person who asked share it later, as from the conversation (share-link.js), and its page.

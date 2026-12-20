@@ -18,7 +18,7 @@ export const PUBLIC_QA = {
       '不记名：提问不和邮箱、账号或IP记在一起，我们不知道是谁问的；登录只用来核验Founding身份。但你写的内容本身可能认出你，发给AI前也不会自动删掉，所以别写名字、公司和联系方式。',
       {kept: '「结合我的处境」像递给台上的一张纸条：只给{owner}分析，不单独公开；但回答可能提到纸条上的内容。',
         notKept: '「结合我的处境」像递给台上的一张纸条：只用来回答你，我们不保存；但回答可能提到纸条上的内容。'},
-      '回答由AI根据{owner}公开的文章和视频整理，不是{self}本人回复。提问交给AI处理：{answerer}写回答，OpenAI找资料。',
+      '回答由 AI 根据{owner}的公开资料整理，也可能引用 AI Builders 付费教材中的相关片段，不是{self}本人回复。{answerer}写回答，OpenAI找资料。完整课节需有课程权限。',
     ],
     situation: {
       kept: '这里填的内容只给{owner}分析，不单独公开；回答可能提到其中的细节。',
@@ -37,7 +37,7 @@ export const PUBLIC_QA = {
       'No names attached: questions aren’t linked to an email, account or IP address, so we don’t know who asked. Signing in only checks Founding Member status. But what you write may still identify you, and it isn’t redacted before AI processing, so leave out names, companies and contact details.',
       {kept: '“Apply to my situation” is like passing a note to the stage: only I see it, for analysis, and it isn’t published on its own, but the answer may mention what it said.',
         notKept: '“Apply to my situation” is like passing a note to the stage: it’s only used to answer you and we don’t keep it, but the answer may mention what it said.'},
-      'Answers are written by AI from my public articles and videos, not by me. Your question goes to AI services: {answerer} writes the answer and OpenAI finds the sources.',
+      'Answers draw on my public materials and may quote relevant passages from the paid AI Builders course. {answerer} writes the answer and OpenAI finds the sources. Full lessons require course access.',
     ],
     situation: {
       kept: 'Only I see what you write here, for analysis, and it isn’t published on its own, though the answer may mention its details.',

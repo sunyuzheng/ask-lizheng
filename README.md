@@ -36,7 +36,11 @@ python3 -m venv .venv
 
 只改页面时不用起回答服务：`npm run dev:rig`（`scripts/page_rig.mjs`）用真实的页面源码，回答由本机的假服务按真实的事件顺序慢慢送回（默认24秒，先总结句、再各段；问题里带「失败」就中途失败，带「修正」就撤回重写一次），「别人在问什么」和材料地图只读线上的公开数据，统计、点赞、分享、反馈都留在本机，不会进线上的统计。`/s/任意` 打开别人分享页的样子。要看真回答和真实速度时，另起上面的回答服务，再用 `ASK_RIG_ANSWERS=http://127.0.0.1:8000 npm run dev:rig` 把提问交给它（页面按不记录的方式提问）。`scripts/page_walkthrough.mjs` 在假服务上走一遍提问、等待时看别人的提问、总结句先于各段出现且在第一屏内、修正时撤回、回答写好的提示，电脑和手机尺寸各两遍（其中一遍关掉浏览器自带的位置保持，相当于 Safari），上线前跑。
 
-## 公开资料
+## 公开资料与付费教材
+
+公开版包含问答程序、公开资料及相应的检索索引。原视频需要会员身份的文字稿中，有些获得了作者单独授权，例如《真本事》。这项授权只适用于列明的作品。AI Builders 的公开课纲和 FAQ 可以公开检索，付费教材全文、课包和检索向量均不随仓库提供。
+
+部署者可以单独启用[私有教材检索](docs/PAID_COURSE.md)。提问通过额度核验后，课程和文章、视频共用排序逻辑。引用教材时按问题选取短段落，标明「AI Builders · 付费课程」，链接到原课节。查看全文仍需课程权限。公开搜索和资料地图只读公开库。
 
 `data/context` 是 [lizheng-open-context](https://github.com/sunyuzheng/lizheng-open-context) 的哈希校验副本；它的 release manifest 和许可一起保留，版本绑定在 `data/context-lock.json`。人物和节目目录、原稿与AI提炼都由该仓库维护，详见[Context架构](docs/CONTEXT_ARCHITECTURE.md)。
 

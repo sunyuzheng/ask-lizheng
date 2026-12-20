@@ -214,7 +214,8 @@ def same_settings(meta: dict, settings: dict) -> bool:
     """What the live service shows of its settings agrees with config/builder-deploy.json."""
     return (meta.get("model") == settings["model"]
             and (meta.get("query_logging") or {}).get("enabled") is settings["enable_query_log"]
-            and (meta.get("ops_logging") or {}).get("enabled") is settings["enable_ops"])
+            and (meta.get("ops_logging") or {}).get("enabled") is settings["enable_ops"]
+            and ("paid_course_ready" in meta) is settings.get("enable_paid_course", False))
 
 
 def expected_engine(model: str) -> dict:
@@ -236,7 +237,8 @@ def wait_live(release: str, *, commit: str, settings: dict, timeout: float = 120
         try:
             meta = live_meta()
             if (same_settings(meta, settings) and all(key in meta and meta[key] == val for key, val in expected.items())
-                    and meta["semantic_ready"] is True and meta["model_ready"] is True):
+                    and meta["semantic_ready"] is True and meta["model_ready"] is True
+                    and (not settings.get("enable_paid_course") or meta.get("paid_course_ready") is True)):
                 return meta
         except UpdateError:
             pass

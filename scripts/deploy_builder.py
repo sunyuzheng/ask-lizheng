@@ -83,13 +83,14 @@ def validate_payload(payload: dict) -> None:
     allowed.extend({**configuration, "ASK_OPS_ENABLED": "false"} for configuration in tuple(allowed))
     allowed.extend({"AI_MODEL": model, "ASK_QUOTA_ENABLED": "true", "ASK_QUOTA_STORE_ORIGIN": QUOTA_STORE_URL,
                     "ASK_QUERY_LOG_ENABLED": "true", "ASK_OPS_ENABLED": "true"} for model in MODELS)
+    allowed.extend({**env, "ASK_PAID_COURSE_ENABLED": "true"} for env in tuple(allowed) if env.get("ASK_OPS_ENABLED") == "true")
     if payload["env_vars"] not in allowed:
         # Do not repeat rejected values: they may contain a credential.
         raise DeploymentError("Only the approved model and fixed non-secret quota configuration are allowed in env_vars.")
 
 
 def build_review(repo_url: str = DEFAULT_REPO, expected_commit: str = "", *, enable_quota: bool = False,
-                 model: str = DEFAULT_MODEL, enable_query_log: bool = False, enable_ops: bool = False) -> dict:
+                 model: str = DEFAULT_MODEL, enable_query_log: bool = False, enable_ops: bool = False, enable_paid_course: bool = False) -> dict:
     if expected_commit and not re.fullmatch(r"[a-fA-F0-9]{40}", expected_commit):
         raise DeploymentError("Expected commit must be a full 40-character Git SHA.")
     if model not in MODELS or (enable_query_log and not enable_quota) or (enable_ops and not (enable_quota and enable_query_log)):
@@ -100,6 +101,8 @@ def build_review(repo_url: str = DEFAULT_REPO, expected_commit: str = "", *, ena
                      "ASK_QUERY_LOG_ENABLED": "true" if enable_query_log else "false",
                      "ASK_OPS_ENABLED": "true" if enable_ops else "false"}, "streaming_log_timeout_seconds": 60,
     }
+    if enable_paid_course:
+        payload["env_vars"]["ASK_PAID_COURSE_ENABLED"] = "true"
     if enable_quota:
         payload["env_vars"]["ASK_QUOTA_STORE_ORIGIN"] = QUOTA_STORE_URL
     validate_payload(payload)
@@ -117,6 +120,8 @@ def settings_review(expected_commit: str = "", path: Path = SETTINGS) -> dict:
     except (OSError, ValueError):
         raise DeploymentError("config/builder-deploy.json could not be read.") from None
     flags = ("enable_quota", "enable_query_log", "enable_ops")
+    if isinstance(settings, dict) and "enable_paid_course" in settings:
+        flags += ("enable_paid_course",)
     if not isinstance(settings, dict) or set(settings) != {"model", *flags} or not all(type(settings[flag]) is bool for flag in flags):
         raise DeploymentError("config/builder-deploy.json has unsupported settings.")
     return build_review(DEFAULT_REPO, expected_commit, model=settings["model"], **{flag: settings[flag] for flag in flags})
@@ -288,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--enable-quota", action="store_true", help="Use the fixed signed remote quota store; no private environment values are published.")
     parser.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
     parser.add_argument("--enable-query-log", action="store_true", help="Save disclosed questions for 30 days through the fixed signed storage endpoint.")
+    parser.add_argument("--enable-paid-course", action="store_true", help="Opt into a private course release for signed, archived v4 answers.")
     parser.add_argument("--enable-ops", action="store_true", help="Require disclosed v3 question/answer archives until owner deletion; requires quota and query logging.")
     parser.add_argument("--from-settings", action="store_true", help="Use the live settings in config/builder-deploy.json instead of the flags above.")
     approval = parser.add_mutually_exclusive_group()
@@ -301,12 +307,12 @@ def main(argv: list[str] | None = None) -> int:
         if not 1 <= args.poll_seconds <= 10 or not 30 <= args.max_wait_seconds <= 1200:
             raise DeploymentError("Polling must be 1–10 seconds, with a bounded wait of 30–1200 seconds.")
         if args.from_settings:
-            if args.enable_quota or args.enable_query_log or args.enable_ops or args.model != DEFAULT_MODEL or args.repo_url != DEFAULT_REPO:
+            if args.enable_quota or args.enable_query_log or args.enable_ops or args.enable_paid_course or args.model != DEFAULT_MODEL or args.repo_url != DEFAULT_REPO:
                 raise DeploymentError("Use either --from-settings or explicit settings, not both.")
             review = settings_review(args.expected_commit)
         else:
             review = build_review(args.repo_url, args.expected_commit, enable_quota=args.enable_quota,
-                                  model=args.model, enable_query_log=args.enable_query_log, enable_ops=args.enable_ops)
+                                  model=args.model, enable_query_log=args.enable_query_log, enable_ops=args.enable_ops, enable_paid_course=args.enable_paid_course)
         digest = approval_digest(review)
         print(json.dumps({"mode": "approved-deploy" if args.approved_sha else "dry-run", "execution_ready": bool(review["expected_commit"]), "review": review, "approval_sha256": digest}, ensure_ascii=False, indent=2))
         if not args.approved_sha:

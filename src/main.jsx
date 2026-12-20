@@ -15,7 +15,7 @@ import {MARK_PATHS} from './mark.js';
 import playLogo from './badges/google-play-logo.png';
 import {answerService, PUBLIC_QA, publicQaCopy} from './public-qa.js';
 import {REPORT_COPY, REPORT_TEXT_MAX, reportCopy, reportPayload, sendReport} from './report.js';
-import {editionLinks, isMembersOnly, memberJoinUrl, memberVideoUrl, sourceAccessNote, sourceCopyText, sourceReason, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
+import {editionLinks, isMembersOnly, isPaidLesson, memberJoinUrl, memberVideoUrl, readerAnswer, sourceAccessNote, sourceCopyText, sourceReason, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
 import {sourceAttributionLabel} from './source-attribution.js';
 import {AmbientMap, AnswerMapPanel} from './answer-map-panel.jsx';
 import {afterPartial, afterProgress} from './answer-draft.js';
@@ -281,6 +281,7 @@ const sourceDate = source => source.date?.slice(0, 10) || '日期未标明';
 
 function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
   const member = isMembersOnly(source);
+  const lesson = isPaidLesson(source);
   const editions = editionLinks(result, source);
   const attributed = sourceAttributionLabel(source);
   const reason = sourceReason(source);
@@ -294,6 +295,7 @@ function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
     {attributed && <p className="source-reason">{attributed}</p>}
     {member && <p className="source-access-note">{sourceAccessNote(source)}</p>}
     {member && <div className="source-access-links">
+      {lesson && <a className="source-video-cta" href={source.url} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(source.url)}>查看课节<Ext/></a>}
       {source.text_access === 'public' && source.public_copy_url && <a className="public-copy" href={source.public_copy_url} target="_blank" rel="noopener noreferrer">阅读公开文字稿<Ext/></a>}
       {memberVideoUrl(source) && <a className="source-video-cta" href={memberVideoUrl(source)} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(source.url)}>观看会员完整视频<Ext/></a>}
     </div>}
@@ -305,14 +307,14 @@ function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
     {editions.length > 0 && <p className="source-editions">同一作品{editions.map(link =>
       <a key={link.url} className="inline-link" href={link.url} title={link.title} target="_blank" rel="noreferrer" onClick={() => trackSource(link.url)}>{link.platform}<Ext/></a>)}</p>}
     {reason && <p className="source-reason">{reason}</p>}
-    <details onToggle={event => { if (event.currentTarget.open) onOpen?.(source.id); }}>
+    {(!lesson || source.excerpt) && <details onToggle={event => { if (event.currentTarget.open) onOpen?.(source.id); }}>
       {/* A shared answer's page carries no excerpts (pages search engines read never do): its note only. */}
       <summary>{source.excerpt ? '看片段' : '看说明'}<Chev/>{source.excerpt && <span className="excerpt-preview" aria-hidden="true">{source.excerpt}</span>}</summary>
       {source.excerpt && <p className="excerpt">{source.excerpt}</p>}
-      <p className="attribution">{source.author && `${source.author} · `}{source.attribution_note}</p>
+      <p className="attribution">{[source.author, source.attribution_note].filter(Boolean).join(' · ')}</p>
       {transcriptQualityNote(source) && <p className="source-quality-note">{transcriptQualityNote(source)}</p>}
       {source.public_copy_url && !(isMembersOnly(source) && source.text_access === 'public') && <a className="public-copy" href={source.public_copy_url} target="_blank" rel="noreferrer">阅读公开资料副本<Ext/></a>}
-    </details>
+    </details>}
   </article>;
 }
 
@@ -586,7 +588,7 @@ const SHARED = (() => {
       || !/^https:\/\/ask\.lizheng\.ai\/[sq]\//.test(value.url) || !answeredResult(value.answer)) return null;
     const turns = Array.isArray(value.turns)
       ? value.turns.filter(turn => turn && typeof turn.question === 'string' && turn.question.trim() && answeredResult(turn.answer)) : [];
-    return {...value, turns};
+    return {...value, answer: readerAnswer(value.answer), turns: turns.map(turn => ({...turn, answer: readerAnswer(turn.answer)}))};
   } catch { return null; }
 })();
 // A shared page this device asked: its asker goes on in the same conversation, on the same page.
@@ -655,7 +657,8 @@ const CONSENT_KEY = 'ask-app-ai-consent';
 // Retire earlier permission when recipients, public-use disclosure or archive mode change.
 // There is no backup model since 2026-11-22. `no-backup:none` stays in the scope: it is what pages
 // from before that day compute once /api/meta stops naming one, so nobody is asked twice.
-const consentScope = meta => `v4:${meta?.model || 'AI'}:${answerService(meta?.model) || 'unknown'}:no-backup:none:OpenAI:${meta?.ops_logging?.enabled === true}:${meta?.ops_logging?.notice || 'v1'}:${meta?.ops_logging?.answer_archive === true}:${meta?.ops_logging?.public_display || 'none'}:${meta?.ops_logging?.context_archive === true}`;
+const courseEnabled = meta => typeof meta?.paid_course_ready === 'boolean';
+const consentScope = meta => (courseEnabled(meta) ? 'paid-course-v1:' : '') + `v4:${meta?.model || 'AI'}:${answerService(meta?.model) || 'unknown'}:no-backup:none:OpenAI:${meta?.ops_logging?.enabled === true}:${meta?.ops_logging?.notice || 'v1'}:${meta?.ops_logging?.answer_archive === true}:${meta?.ops_logging?.public_display || 'none'}:${meta?.ops_logging?.context_archive === true}`;
 const readConsent = scope => { try { return localStorage.getItem(CONSENT_KEY) === scope; } catch { return false; } };
 const saveConsent = scope => { try { localStorage.setItem(CONSENT_KEY, scope); } catch { /* asked again next visit */ } };
 const clearConsent = () => {
@@ -688,7 +691,7 @@ function AppConsent({meta, publicArchive, contextKept, onAgree, onCancel}) {
     <section className="dialog consent" role="dialog" aria-modal="true" aria-labelledby="consent-title" tabIndex={-1} ref={ref} onClick={event => event.stopPropagation()}>
       <h2 id="consent-title">{publicArchive ? '参与公开问答' : '同意AI处理你的输入'}</h2>
       <p>{publicArchive ? `${PUBLIC_QA.zh.notice} 同意后保存问题、完整回答与出处，用于帮助别人、改进回答和内容选题。` : '提问按输入旁的说明和隐私政策保存，用于改进回答及内容选题。'}</p>
-      <p><b>AI处理</b><br/>Builder Space转交输入给{recipient || '待确认的服务商'}生成回答、OpenAI匹配资料。回答AI接收问题、选填处境、最多6轮问题与回答摘要及公开资料；OpenAI接收用于匹配的问题、处境及必要时的上一轮问题。{recipient === 'DeepSeek' && 'DeepSeek可能保留输入并用于改进模型，没有训练退出选项。'}</p>
+      <p><b>AI处理</b><br/>Builder Space转交输入给{recipient || '待确认的服务商'}生成回答、OpenAI匹配资料。回答AI接收问题、选填处境、最多6轮问题与回答摘要及公开资料{courseEnabled(meta) && '，也可能收到相关的 AI Builders 付费教材片段'}；OpenAI接收用于匹配的问题、处境及必要时的上一轮问题。{recipient === 'DeepSeek' && 'DeepSeek可能保留输入并用于改进模型，没有训练退出选项。'}</p>
       <p><b>公开范围</b><br/>{publicArchive ? `每个问答都原样放进「别人在问什么」。一段对话一个网页，标题是第一个问题，接着问的也在里面，显示问题、完整回答与出处，可被搜索找到。${contextKept ? '处境原文只用于分析。' : '不保存处境原文。'}回答引用的细节也可能公开。` : '当前保存说明不包含公开使用。'}</p>
       <p>发送前不会自动去掉个人信息；邮箱和登录信息不交给AI。<a className="inline-link" href={LINKS.privacy} target="_blank" rel="noopener noreferrer">隐私政策<Ext/></a> · <a className="inline-link" href="https://space.ai-builders.com/privacy" target="_blank" rel="noopener noreferrer">服务商数据说明<Ext/></a></p>
       {!recipient && <p role="alert">回答服务商尚未确认，暂时不能发送。你仍可浏览公开问答。</p>}
@@ -723,7 +726,7 @@ function About({close, meta, account, focusInput, publicArchive, contextKept, on
       <button type="button" className="icon-button dialog-close" aria-label="关闭说明" onClick={close}><X size={20}/></button>
       <p className="eyebrow">关于问问立正</p>
       <h2 id="about-title">怎样用好它</h2>
-      <p className="dialog-intro">它根据立正公开的文章、视频和《真本事》，帮你找到相关内容、理解观点，再联系自己的处境往下想。回答由AI生成，立正本人没有实时参与。</p>
+      <p className="dialog-intro">它根据立正公开的文章、视频和《真本事》，帮你找到相关内容、理解观点，再联系自己的处境往下想。{courseEnabled(meta) && '回答也可能引用 AI Builders 教材，点出处可以到课程里看完整讲解。'}回答由AI生成，立正本人没有实时参与。</p>
       <div className="about-row"><h3>两种问法</h3><p><b>想明白</b>：解释一个观点、一个判断背后的关系，以及它在什么条件下成立。打开「结合我的处境」，回答会落到你的目标和卡点上。</p><p><b>从哪读起</b>：说一个话题，AI挑出最值得先读的文章和视频，说明各讲什么、从哪篇开始。记得标题或关键词时，直接在lizheng.ai搜索更快。</p></div>
       <div className="about-row"><h3>问得具体一点</h3><p>与其问「我该怎么办」，不如打开「结合我的处境」，说清想达到什么、发生了什么、试过什么，以及你觉得卡在哪里。不用先把问题想得很完美。</p></div>
       <div className="about-row"><h3>把答案带回现实</h3><p>AI可以整理材料、提出假设，但你的具体情况未必在材料里。建议是否适用，要靠你的行动和反馈来判断。也可以直接追问：这个判断成立的条件是什么？</p></div>
@@ -1491,6 +1494,7 @@ function App() {
     if (!threadKey.current) threadKey.current = conversationId.current || String(retry?.id || Date.now());
     const payload = {...(retry?.request || {question: question.trim(), context: situation, intent, history,
       query_log_notice: ops ? (publicArchive ? 'v4' : 'v3') : 'v1', ...(ops ? {conversation_id: conversationId.current} : {})}),
+      ...(publicArchive && courseEnabled(meta) ? {paid_course_notice: 'v1'} : {}),
       ...(IN_APP ? {ai_consent_model: meta?.model || 'AI'} : {})};
     if (!usageStarted.current) { usageStarted.current = true; startUsage(IN_APP ? 'app' : 'ask'); }
     if (!retry) { markUsage('ask'); track('Ask Question', {surface: SURFACE, from: questionFrom.current}); questionFrom.current = 'typed'; }
@@ -1548,6 +1552,7 @@ function App() {
         try { value = JSON.parse(data.join('\n')); } catch { throw failure('invalid_stream', MESSAGES.stream); }
         if (controller.signal.aborted) return;
         // Relay heartbeats and quota updates carry no evidence of answer progress.
+        if (['sources', 'partial', 'result'].includes(name)) value = readerAnswer(value);
         if (['progress', 'partial', 'approach', 'sources'].includes(name)) update({lastActivity: Date.now()});
         // Both a new search and the final answer may reuse a number for another source.
         if (name === 'sources' || name === 'result') setSourceTurn(turn => turn === id ? null : turn);
@@ -1737,7 +1742,7 @@ function App() {
       result.summary,
       ...(result.sections || []).map(section => `${section.heading}\n${section.body}`),
       ...(result.sources || []).map(sourceCopyText),
-      '由问问立正AI根据公开材料整理，不是立正本人实时回复。',
+      result.sources?.some(isPaidLesson) ? '由问问立正AI整理，不是立正本人实时回复。' : '由问问立正AI根据公开材料整理，不是立正本人实时回复。',
     ].join('\n\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -1931,7 +1936,7 @@ function App() {
           </div>
         </section>
         <footer className="footer">
-          <p>回答由AI根据公开材料整理，不是立正本人回复。材料更新于{meta?.context_date || '…'}。</p>
+          <p>{courseEnabled(meta) ? 'AI 根据公开资料回答，也可能引用 AI Builders 付费教材。完整课节需有课程权限。' : '回答由AI根据公开材料整理，不是立正本人回复。'}{courseEnabled(meta) ? '公开资料更新于' : '材料更新于'}{meta?.context_date || '…'}。</p>
           <p><button type="button" className="footer-report" onClick={() => openReport('page')}>{REPORT_COPY.zh.button}</button><a href={LINKS.context} target="_blank" rel="noreferrer">材料开源在GitHub<Ext/></a><a href={LINKS.site} target="_blank" rel="noreferrer">lizheng.ai<Ext/></a></p>
         </footer>
         </div>
@@ -1962,7 +1967,7 @@ function App() {
                 {m.result && <div className="answer">
                   {m.result.status === 'sources-only'
                     ? <p className="answer-meta"><span>找到的材料</span></p>
-                    : <p className="answer-meta"><span>AI根据公开材料整理</span><small>{m.model}{m.elapsed ? ` · ${m.elapsed}秒` : ''}</small></p>}
+                    : <p className="answer-meta"><span>{sources.some(isPaidLesson) ? 'AI整理' : 'AI根据公开材料整理'}</span><small>{m.model}{m.elapsed ? ` · ${m.elapsed}秒` : ''}</small></p>}
                   <div className="summary"><Markdown text={m.result.summary} sources={sources} onSelect={select}/></div>
                   {sources.length > 0 && <AnswerMapPanel message={m} selected={sourceTurn === m.id ? selected : null} onSelect={select} onOpen={source => trackSource(source.url)}/>}
                   {(m.result.sections || []).map((section, i) => <SectionBlock key={i} section={section} sources={sources} onSelect={select} personal={m.shared && m.personal ? 'asker' : !!(m.context || m.personal)}/>)}

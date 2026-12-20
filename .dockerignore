@@ -8,3 +8,9 @@ docs
 data/context/.source-cache
 **/__pycache__
 data/store/
+**/course.json
+**/*.course-pack
+**/courses/*/manifest.json
+**/courses/*/*.bin
+**/private-context/
+**/course-vectors/

@@ -178,6 +178,7 @@ class Brief(NamedTuple):
     length: int
 
 
+FLAG_PAID = 32  # Set only on rows attached in memory, never inferred from a document field.
 FLAG_DISCOVERY, FLAG_BODY, FLAG_BASIS, FLAG_STATEMENT, FLAG_DIALOGUE = 1, 2, 4, 8, 16
 ATTRIBUTED = frozenset({"reviewed-source-attribution", "audio-voice-match"})
 STORE_FILE = "ask.sqlite"
@@ -526,7 +527,7 @@ class ContextIndex:
         def admitted(row: Brief) -> bool:
             if not row.flags & (FLAG_DISCOVERY | FLAG_BODY):
                 return False
-            if intent == "find":
+            if intent == "find" or row.flags & FLAG_PAID:
                 return True
             # Relevance and claim ownership are different questions. Guest speech
             # and dialogue context may inform an answer without becoming his view.
@@ -760,6 +761,10 @@ class ContextIndex:
             excerpt_weights = {term: weights.get(term, 4) * (1 if term in primary else .45) for term in excerpt_terms}
             for term in focused:
                 excerpt_weights[term] = max(8, excerpt_weights.get(term, 0))
+            if row.flags & FLAG_PAID:
+                from .paid_course import passage as course_passage
+                passages.append(course_passage(doc, index, f"S{len(passages) + 1}", excerpt_terms, excerpt_weights))
+                continue
             excerpt, timestamp, timestamp_url = self._excerpt(doc, excerpt_terms, excerpt_weights,
                                                              semantic_segment=segment_by_index.get(index))
             if timestamp_url:
@@ -788,6 +793,8 @@ class ContextIndex:
 
     def passage(self, index, doc, source_id, url, excerpt, timestamp="") -> Passage:
         """Bind a window of the original to its public projection and model provenance."""
+        if getattr(doc, "text_access", "") == "excerpt-only":
+            raise ValueError("restricted passage requires course projection")
         reason = "可回到原文核对这部分判断"
         if is_discovery(doc):
             reason = "标题或嘉宾信息相关；只可用于找资料，未收录正文"

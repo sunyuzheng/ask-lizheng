@@ -21,6 +21,10 @@ def digest_bytes(blob):
 
 def public_file(source, relative):
     path = Path(relative)
+    if (path.name == "course.json" or path.suffix == ".course-pack"
+            or {"private-context", "course-vectors"} & set(path.parts)
+            or ("courses" in path.parts and (path.name == "manifest.json" or path.suffix == ".bin"))):
+        raise ValueError('Private course export in public manifest')
     if (path.is_absolute() or '..' in path.parts or str(path) != relative
             or (relative != '.gitignore' and any(part.startswith('.') for part in path.parts))):
         raise ValueError('Non-public path in release manifest')

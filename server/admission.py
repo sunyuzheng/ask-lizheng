@@ -15,6 +15,7 @@ HEADER = "X-Ask-Admission"
 FIELDS = {"v", "sub", "tier", "attempt", "exp", "method", "path", "body_sha256"}
 OPS_FIELDS = {"visitor", "entrypoint"}
 ADMISSION_PURPOSE = "ask-lizheng:admission:v1"
+COURSE_READ_PURPOSE = "ask-lizheng:course-read:v1"
 QUOTA_STORE_PURPOSE = "ask-lizheng:quota-store:v1"
 # Ops holds only this derived key, to ask whether one question is published, and under which topic.
 CURATE_PURPOSE = "ask-lizheng:curate:v1"
@@ -43,7 +44,7 @@ class AdmissionError(Exception):
 
 def derived_secret(provider_token: str, purpose: str) -> str:
     """Domain-separated server key; callers use the resulting hex as UTF-8."""
-    if not provider_token or purpose not in {ADMISSION_PURPOSE, QUOTA_STORE_PURPOSE, CURATE_PURPOSE}:
+    if not provider_token or purpose not in {ADMISSION_PURPOSE, QUOTA_STORE_PURPOSE, CURATE_PURPOSE, COURSE_READ_PURPOSE}:
         raise AdmissionError("quota_unavailable", 503)
     return hmac.new(provider_token.encode("utf-8"), purpose.encode("utf-8"), hashlib.sha256).hexdigest()
 

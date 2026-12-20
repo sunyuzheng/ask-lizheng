@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AnswerMap, loadAnswerMap, membersOnly, sourceItem} from './answer-map.js';
+import {isPaidLesson} from './source-access.js';
 
 /**
  * What the stream has shown so far, in the map's terms: every candidate the answer may draw on,
@@ -68,10 +69,14 @@ export function AnswerMapPanel({message, live = false, selected = null, onSelect
   if (failed) return live ? <div className="answer-map-fallback">{steps}</div> : null;
   const found = message.mapCandidates?.length || message.previewSources?.length || 0;
   const cards = state?.cards || [];
-  const numbered = message.result?.sources?.length || 0;
-  const members = (message.result?.sources || []).some(membersOnly);
+  // Excerpt-only lessons have no public document on the map. Keep the card and
+  // citation number, but do not count them as lit or equate purchase with membership.
+  const mapped = (message.result?.sources || []).filter(source => !isPaidLesson(source));
+  if (message.result?.sources?.length && !mapped.length) return null;
+  const numbered = mapped.length;
+  const members = mapped.some(membersOnly);
   // How far back the answer reaches: the years of the sources it cites.
-  const years = (message.result?.sources || []).map(source => Number(source.date?.slice(0, 4))).filter(Boolean);
+  const years = mapped.map(source => Number(source.date?.slice(0, 4))).filter(Boolean);
   const reach = !years.length ? '' : Math.min(...years) === Math.max(...years) ? `，都在${years[0]}年` : `，从${Math.min(...years)}年到${Math.max(...years)}年`;
 
   return <figure className={`answer-map ${live ? 'answer-map-live' : 'answer-map-done'}`}>

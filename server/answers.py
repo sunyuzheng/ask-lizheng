@@ -293,6 +293,11 @@ def answer_payload(model: str, request: dict, passages: list[Passage]) -> dict:
         ],
         "response_format": {"type": "json_schema", "json_schema": {"name": "public_context_answer", "strict": True, "schema": strict_schema()}},
     }
+    if any(p.source.get("text_access") == "excerpt-only" for p in passages):
+        payload["messages"][0]["content"] = (SYSTEM_PROMPT.replace("公开原文", "授权原文")
+            .replace("公开资料", "授权资料").replace("公开证据", "授权证据")
+            + "\n付费教材可用于讲清知识和举例。用自己的话解释，不续写、逐段复现或翻译教材，"
+              "引用对应课节编号，短引由服务器展示。课程知识不能证明购买权益或立正本人立场。")
     if constrained(passages):
         payload["messages"][0]["content"] += "\n" + lookup_instructions(passages)
     payload.update(model_options(model))
@@ -704,6 +709,8 @@ def assemble_answer(answer: ModelAnswer, passages: list[Passage], final: bool = 
     used.update(MARK.findall(answer.summary + " " + answer.limitations))
     reasons = {item.source_id: unlabeled(item.reason, titles, 150) for item in answer.source_reasons}
     def source_with_reason(passage):
+        if passage.source.get("text_access") == "excerpt-only":
+            return passage.source
         return {**passage.source, "reason": reasons.get(passage.source["id"], passage.source.get("reason") or "可回到原文核对这部分判断")}
     selected = [source_with_reason(passage) for passage in passages if passage.source["id"] in used]
     if not selected and answer.status != "unsupported":

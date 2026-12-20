@@ -1,6 +1,7 @@
 // Questions people asked, published as asked, chosen in the separate Ops service and
 // served by lizheng.ai on this host. The standalone page links to the archive if the first list cannot load.
 import {isAnswerPage} from './share-link.js';
+import {readerSource} from './source-access.js';
 
 // 最近问 and 最常问: two short lists, the same for every reader, so the CDN can serve them.
 // How many questions each holds (Ops' DISCOVERY_LIST_SIZE).
@@ -161,7 +162,7 @@ export function discoveryView(lists, view) {
 const shownAnswer = answer => (answer && typeof answer.summary === 'string' && Array.isArray(answer.sections) && Array.isArray(answer.sources) ? {
   summary: answer.summary,
   sections: answer.sections.map(section).filter(Boolean),
-  sources: answer.sources.map(source).filter(Boolean),
+  sources: answer.sources.map(readerSource).map(source).filter(Boolean),
   limitations: text(answer.limitations) ? answer.limitations : '',
 } : null);
 /** A published question, as it opens in place: its answer, and since 2026-10-15 the follow-ups asked

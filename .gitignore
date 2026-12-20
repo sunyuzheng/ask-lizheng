@@ -1,4 +1,11 @@
 node_modules/
+/node_modules
+course.json
+*.course-pack
+**/courses/*/manifest.json
+**/courses/*/*.bin
+private-context/
+course-vectors/
 dist/
 .venv/
 __pycache__/
