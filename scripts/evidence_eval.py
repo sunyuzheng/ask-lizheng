@@ -228,7 +228,7 @@ def prepare_case(impl, index, semantic, case: dict, vector: array) -> dict:
         if named:
             result = impl.answers.guest_reading_result(passages, sorted(index.entity_label(person) for person in named))
             route = "find-person"
-        elif lookup is not None and lookup.gap:
+        elif lookup is not None and lookup.gap and not (passages and passages[0].evidence.get("fact_limit")):
             reason = "当前一手资料不足以完整回答这个问题。"
             result = impl.answers.sources_only(passages, reason) if passages else impl.answers.unsupported_result([])
             result["limitations"] = reason

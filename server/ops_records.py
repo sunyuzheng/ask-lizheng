@@ -125,7 +125,8 @@ class OpsRecorder:
         return {"record_id": record_id, "word": word, "proof": proof, **({"url": PAGE_ORIGIN + page} if page else {})}
 
     async def finish(self, record_id: str, status: str, duration_ms: int, *, answer: dict | None = None,
-                     error_code: str | None = None, page_word: str | None = None) -> dict | None:
+                     error_code: str | None = None, page_word: str | None = None,
+                     diagnostics: dict | None = None) -> dict | None:
         """The acknowledgement, or None. With page_word (an answered v4 question), lizheng.ai makes
         the answer's page as it archives it, and "share" names it."""
         if status not in STATUSES or (answer is None and status not in {"error", "cancelled"}):
@@ -134,4 +135,8 @@ class OpsRecorder:
                   "duration_ms": min(600_000, max(0, duration_ms)), "answer": answer, "error_code": error_code}
         if page_word and status == "answered":
             record["share_word"] = page_word
+        if diagnostics is not None:
+            record["diagnostics"] = diagnostics
+            if len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode()) > OPS_BODY_LIMIT:
+                del record["diagnostics"]
         return await self._write(record)

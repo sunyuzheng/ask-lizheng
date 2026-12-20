@@ -238,7 +238,8 @@ def wait_live(release: str, *, commit: str, settings: dict, timeout: float = 120
             meta = live_meta()
             if (same_settings(meta, settings) and all(key in meta and meta[key] == val for key, val in expected.items())
                     and meta["semantic_ready"] is True and meta["model_ready"] is True
-                    and (not settings.get("enable_paid_course") or meta.get("paid_course_ready") is True)):
+                    and (not settings.get("enable_paid_course") or (meta.get("paid_course_ready") is True
+                                                                   and meta.get("paid_course_semantic_ready") is True))):
                 return meta
         except UpdateError:
             pass

@@ -7,7 +7,8 @@ from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from .current_facts import WORK_REQUEST, normalize, occurrences
+from .current_facts import HISTORICAL, WORK_REQUEST, normalize, occurrences, scheduling_only
+from .semantic import MIN_SIMILARITY
 from .retrieval import Passage, TIMESTAMP, is_yuzheng_basis, timed_label, timed_url
 
 COMPARE = re.compile(r"这几年|这些年|以来|变化|演变|现在还建议|改变.{0,6}(?:看法|观点)|(?:以前|当时|过去|当年).{0,25}(?:现在|今天)|still recommend|changed your", re.I)
@@ -169,6 +170,51 @@ def decision_facets(text):
     return matched if len(matched) >= 2 else []
 
 
+# One additional candidate at most. A task must match the subject of a worked
+# example, not just a publisher, product prefix, access tier or the word "项目".
+TASK = re.compile(r"怎么|如何|怎样|能不能|有没有|帮我|我要|我想|我需要|能否|想做|实操|实战|how (?:to|do|can)", re.I)
+EXAMPLE_TITLE = re.compile(r"(?:^|[·｜|：:【\s])(?:项目|案例|实战|实例|示例|实操|教程|演示)\s*[\d一二三四五六七八九十]*\s*[】｜|：:、.\-]\s*")
+MEDIA = (("图像", "图片", "照片"), ("网页", "页面"), ("音频", "录音"))
+GENERIC = frozenset("ai 项目 实战 案例 教程 模块 示例 使用 怎么 如何 一个 这个 我的 自己 有没有 需要 可以 进行".split())
+
+
+def promote_example(query, terms, briefs, eligible, ranked, semantic, segments):
+    """Keep the leading general result. Reuse the normal source checks and family caps."""
+    if not TASK.search(query) or WORK_REQUEST.search(query) or HISTORICAL.search(query):
+        return ranked
+    topics = {t for t in terms if len(t) > 1 and t not in GENERIC}
+    for synonyms in MEDIA:
+        if topics.intersection(synonyms):
+            topics.update(synonyms)
+    if not topics:
+        return ranked
+    # Scan brief titles only. Use the best semantically ranked window when
+    # available, and fall back to fused lexical results without remote calls.
+    nearby = {c["docindex"]: c for c in (semantic or [])[:192] if c["score"] >= MIN_SIMILARITY}
+    existing = {i: score for score, i in ranked[:96]}
+    choice, best = None, 0
+    for i in dict.fromkeys([*nearby, *existing]):
+        if i not in eligible:
+            continue
+        title = briefs[i].title.casefold()
+        marker = EXAMPLE_TITLE.search(title)
+        if not marker:
+            continue
+        subject = title[marker.end():]
+        overlap = sum(t in subject for t in topics)
+        if overlap and overlap > best:
+            choice, best = i, overlap
+    if choice is None or any(briefs[i].family == briefs[choice].family for _, i in ranked[:2]):
+        return ranked
+    if choice not in existing:
+        offset = nearby[choice].get("segment")
+        if type(offset) is int and offset >= 0:
+            segments[choice] = offset
+    ordered = [row for row in ranked if row[1] != choice]
+    ordered.insert(1, (existing.get(choice, 0), choice))
+    return ordered
+
+
 def work(p):
     return p.evidence.get("work_id") or p.evidence.get("source_family") or p.source["url"].split("&t=")[0]
 
@@ -179,6 +225,9 @@ def arrange(passages, limit, diversify):
     first, other, seen = [], [], Counter()
     for p in passages:
         key = work(p)
+        # Facet and direct searches can independently choose the same lesson.
+        if seen[key] and p.source.get("text_access") == "excerpt-only":
+            continue
         if diversify and seen[key] >= 3 and not p.evidence.get("supplement"):
             continue
         if (diversify and key not in seen and len(first) < 3) or p.evidence.get("supplement") or p.evidence.get("facet"):
@@ -208,6 +257,8 @@ def retrieve_with_coverage(ix, question, context, history, limit, semantic, inte
     if named:
         return arrange(pool, limit, False)
     pinned = [p for p in pool if p.evidence.get("supplement")]
+    if intent != "find" and scheduling_only(query, context, pinned):
+        return arrange(pinned, limit, False)
     anchors = ix.knowledge.anchors(ix, query)
     docs = {p.evidence.get("document_id") for p in anchors}
     remaining = [p for p in pool if not p.evidence.get("supplement") and p.evidence.get("document_id") not in docs]

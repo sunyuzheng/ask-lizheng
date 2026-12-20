@@ -52,3 +52,13 @@ def test_selection_network_failure_keeps_candidates(index):
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
             return await select_evidence(client,"synthetic-token","gpt-5",{"question":"职业选择"},passages)
     assert asyncio.run(run()) is passages
+
+
+def test_empty_upstream_choices_fall_back_without_losing_eligible_sources(index):
+    passages = index.retrieve("职业选择")
+    def empty(request):
+        return httpx.Response(200, json={"choices": []})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(empty)) as client:
+            return await select_evidence(client, "test", "gpt-5", {"question": "职业选择"}, passages)
+    assert asyncio.run(run()) is passages

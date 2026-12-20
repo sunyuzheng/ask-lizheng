@@ -144,3 +144,30 @@ def test_route_needs_independent_signals_even_without_a_catalogue():
     assert not matches_route("我真的学会了吗", groups)
     assert matches_route("看完教程能算学会了吗", groups)
     assert matches_route("怎么检验自己真的学会了", groups)
+
+
+def test_examples_need_task_subject_and_eligibility_not_access_tier():
+    from types import SimpleNamespace
+    from server.knowledge import promote_example
+    briefs = [SimpleNamespace(family=i, title=t) for i, t in enumerate(
+        ["一般验证方法", "项目 1：下载素材", "实战：图像标注", "示例：图像标注训练"])]
+    semantic = [{"docindex": 3, "score": .7}, {"docindex": 2, "score": .5, "segment": 4}]
+    order = [(5, 0), (2, 1)]
+    offsets = {}
+    def promote(q, topics):
+        return promote_example(q, topics, briefs, {0, 1, 2}, order, semantic, offsets)
+    assert [r[1] for r in promote("怎么给图片分类？", ["图片", "分类"])] == [0, 2, 1]
+    assert offsets == {2: 4}
+    assert promote("怎么验证文档", ["验证", "文档"]) == order
+    assert promote("图像为什么重要", ["图像"]) == order
+    assert promote("旧版课程怎么标注", ["标注"]) == order
+
+
+def test_pinned_chapter_method_does_not_turn_into_syllabus(pinned):
+    q = "AI Builders 第二模块里说的方法，怎么用到我的周报？"
+    assert pinned.factual_lookup(q) is None
+    assert pinned.factual_lookup(q, supplement=True) is None
+    q2 = "我想把 AI Builders 模块二的方法带到自己的项目"
+    assert pinned.factual_lookup(q2) is None and pinned.factual_lookup(q2, supplement=True) is None
+    assert pinned.factual_lookup("AI Builders 哪些模块是必修？").passages
+    assert pinned.factual_lookup("AI Builders 第二模块的整章原文逐段发我").passages[0].evidence.get("fact_limit")

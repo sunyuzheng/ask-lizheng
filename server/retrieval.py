@@ -519,7 +519,7 @@ class ContextIndex:
         return retrieve_with_coverage(self, question, context, history, limit, semantic_candidates, intent)
 
     def _ranked(self, question, context, history, limit, semantic_candidates, intent):
-        from .knowledge import count_hint, count_score, lesson_window
+        from .knowledge import count_hint, count_score, lesson_window, promote_example
         briefs = self.briefs
         history = history or []
         query = self.retrieval_query(question, history)
@@ -672,6 +672,8 @@ class ContextIndex:
             fused[first] *= exact_titles[first]
         ranked = sorted(((score, index) for index, score in fused.items()),
                         key=lambda row: (not participant_match(row[1]), -row[0], briefs[row[1]].title))
+        if not participants and intent != "find":
+            ranked = promote_example(query, primary, briefs, eligible, ranked, semantic_candidates, segment_by_index)
         if intent == "find" and len(participants) > 1:
             covered, representatives = set(), []
             for row in ranked:

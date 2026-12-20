@@ -90,6 +90,9 @@ def check(token: str, now: datetime) -> tuple[list[str], list[str]]:
     meta = get("Live metadata", META_URL, timeout=55)
     if meta.get("model_ready") is not True or meta.get("semantic_ready") is not True:
         problems.append("回答服务报告模型或语义索引没就绪。")
+    if "paid_course_ready" in meta and (meta["paid_course_ready"] is not True
+                                        or meta.get("paid_course_semantic_ready") is not True):
+        problems.append("私有课程或课程语义索引没就绪。")
     upstream = get("GitHub Open Context", UPSTREAM_MAIN, os.environ.get("GITHUB_TOKEN", ""))
     latest, at = upstream["sha"], when(upstream["commit"]["committer"]["date"])
     notes.append(f"answers from Open Context {str(meta.get('context_commit', ''))[:7]}, latest {latest[:7]}")

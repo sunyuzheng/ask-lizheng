@@ -348,3 +348,39 @@ def test_real_selector_generation_and_archive_using_synthetic_transport(context_
         assert "event: partial" not in response.text and "never send" not in response.text
         assert saved[-1]["answer"]["sources"] == result["sources"]
         assert result["sections"][0]["source_ids"] == [result["sources"][0]["id"]]
+        assert "diagnostics" not in response.text
+        diag = saved[-1]["diagnostics"]
+        assert diag["course"] is True and diag["course_candidates"] == 1
+        assert diag["selected"] == diag["cited"] == diag["course_cited"] == 1
+        assert not diag["selection_fallback"] and diag["outcome"] == "answered"
+
+
+def test_existing_public_lesson_allowed_in_provisional_sources(context_pack, enabled, ops, monkeypatch):
+    """Classify by text_access. Public and restricted rows share the same source_type."""
+    source_file(context_pack, "corpus/course-lessons", "public.md", {
+        "id": "public-lesson", "title": "紫杉陶轮原理", "source_type": "course-lesson",
+        "source_url": "https://example.org/synthetic", "source_family": "public", "author": "Yuzheng Sun",
+        "content_origin": "yuzheng-published-text", "evidence_role": "published-source",
+        "yuzheng_stance_weight": "direct", "rights_scope": "publisher-authorized-course-text",
+        "text_access": "public", "source_visibility": "members-only",
+        "license": "LicenseRef-Lizheng-Reference-Use-1.0",
+    }, "紫杉陶轮的转速与成本。" * 80)
+    async def select(client, token, model, request, passages):
+        assert any(course.is_paid(p) for p in passages)
+        return [p for p in passages if p.source["url"] == "https://example.org/synthetic"]
+    async def generate(client, token, model, request, passages, **kwargs):
+        return answer_for(passages[0].source["id"])
+    monkeypatch.setattr("server.app.select_evidence", select)
+    monkeypatch.setattr("server.app.generate_answer", generate)
+    app = create_app(context_pack, quota_store=MemoryQuotaStore(),
+                     provider_transport=httpx.MockTransport(lambda req: httpx.Response(503)),
+                     query_record_transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True})))
+    with TestClient(app) as client:
+        app.state.course = course.attach(app.state.index, app.state.semantic, export())
+        result = events(post(client, payload(question="紫杉陶轮的转速", query_log_notice="v4",
+                                             paid_course_notice="v1"), **identity()))
+    assert result[-1][1]["status"] == "answered"
+    sources = [s for event, value in result[:-1] if event == "sources" for s in value["sources"]]
+    assert any(s["source_type"] == "course-lesson" and s.get("text_access") == "public" for s in sources)
+    assert not any(s.get("text_access") == "excerpt-only" for s in sources)
+    assert "合成课节" not in json.dumps(result, ensure_ascii=False)

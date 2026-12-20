@@ -26,6 +26,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .answers import ANSWER_BUDGET_SECONDS, DEFAULT_MODEL, ProviderFailure, assemble_answer, attribution_clarification, generate_answer, guest_reading_result, model_options, sources_only, unsupported_result
+from .diagnostics import Diagnostics
+from .current_facts import partial_fact
 from .evidence_selection import empty_answer, select_evidence
 from .query_context import uses_previous_question
 from .answer_contract import VERSION as ANSWER_CONTRACT_VERSION, engine_fingerprint
@@ -406,6 +408,8 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         record_answer = None
         record_error_code = "request_cancelled"
         record_duration_ms = None
+        diagnostics = Diagnostics()
+        record_diagnostics = None
         archive_confirmed = False
         # The topic words the model gave the answer, for its page's address only.
         answer_slug = ""
@@ -419,10 +423,12 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 application.state.slots.release()
 
         async def finish_archive():
-            nonlocal record_duration_ms, archive_confirmed, record_page
+            nonlocal record_duration_ms, archive_confirmed, record_page, record_diagnostics
             if ops_record_id is None or archive_confirmed:
                 return True
             if record_duration_ms is None:
+                if payload.query_log_notice == "v4":
+                    record_diagnostics = diagnostics.snapshot(record_status, record_error_code, record_answer)
                 record_duration_ms = max(0, int((time.monotonic() - record_started) * 1000))
             # Keep this body stable across both the initial final write and
             # cancellation cleanup. A lost ACK must never become null/error.
@@ -431,7 +437,8 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
             page_word = share_word(answer_slug) if payload.query_log_notice == "v4" and record_status == "answered" else None
             try:
                 ack = await application.state.ops_records.finish(ops_record_id, record_status,
-                    record_duration_ms, answer=record_answer, error_code=record_error_code, page_word=page_word)
+                    record_duration_ms, answer=record_answer, error_code=record_error_code, page_word=page_word,
+                    diagnostics=record_diagnostics)
             except Exception:
                 ack = None
             archive_confirmed = ack is not None
@@ -555,10 +562,13 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 answer_index, semantic_index = course or (application.state.index, application.state.semantic)
                 message = "正在查找相关材料…" if course else "正在查找相关公开材料…"
                 yield sse("progress", {"stage": "retrieving", "message": message}) + STREAM_HEARTBEAT
+                diagnostics.stage = "retrieval"
                 lookup = application.state.index.factual_lookup(payload.question, payload.context, payload.history, intent=payload.intent)
                 if lookup is not None:
                     passages, semantic_candidates = lookup.passages, []
                 else:
+                    diagnostics.route = "search"
+                    diagnostics.course = bool(course)
                     semantic_query = payload.question + "\n" + payload.context
                     if uses_previous_question(payload.question, payload.history):
                         semantic_query += "\n" + payload.history[-1].question
@@ -584,6 +594,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         await asyncio.gather(semantic_task, return_exceptions=True)
                     if semantic_candidates or course:
                         passages = await asyncio.to_thread(answer_index.retrieve, payload.question, payload.context, payload.history, 12, semantic_candidates, intent=payload.intent)
+                diagnostics.retrieved(lookup, passages, semantic_candidates)
                 visible = paid_course.public_only(passages)
                 yield sse("sources", {"phase": "matched", "provisional": True, "sources": [passage.source for passage in visible[:5]], "candidates": map_candidates(visible)})
                 if await request.is_disconnected():
@@ -600,7 +611,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                     people = sorted(application.state.index.entity_label(identity) for identity in named)
                     yield sse("result", await settled_result(guest_reading_result(visible, people)))
                     return
-                if lookup is not None and lookup.gap:
+                if lookup is not None and lookup.gap and not partial_fact(passages):
                     reason = "当前一手资料不足以完整回答这个问题。"
                     result = sources_only(passages, reason) if passages else unsupported_result([])
                     result["limitations"] = reason
@@ -633,7 +644,11 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                             deadline = time.monotonic() + ANSWER_BUDGET_SECONDS
                             answer_request = payload.model_dump(exclude={"query_log_notice", "paid_course_notice", "conversation_id", "ai_consent_model", "ai_consent_backup"})
                             if lookup is None:
+                                diagnostics.stage = "selection"
+                                candidates = passages
                                 passages = await select_evidence(application.state.provider, token, current_model, answer_request, passages)
+                                diagnostics.selection_fallback = passages is candidates
+                            diagnostics.selected = len(passages)
                             shown = paid_course.public_only(passages)
                             private_used = len(shown) != len(passages)
                             await updates.put({"_event": "sources", "phase": "matched", "provisional": True,
@@ -643,6 +658,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                             cards = [] if lookup is not None else answer_index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
                             await updates.put({"_event": "approach", **answer_approach(payload.intent, shown, cards)})
                             await updates.put({"stage": "thinking", "message": f"已选出 {len(passages)} 个相关片段，正在根据原文整理回答…"})
+                            diagnostics.stage = "generation"
                             return await generate_answer(application.state.provider, token, current_model, {**answer_request, "reasoning_cards": cards}, passages, on_progress=updates.put, on_partial=partial, deadline=deadline)
                         finally:
                             await updates.put(None)
@@ -658,6 +674,8 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         event = update.pop("_event", "progress")
                         yield sse(event, update) + (STREAM_HEARTBEAT if event == "partial" else "")
                     answer = await generation_task
+                    if passages:
+                        diagnostics.stage = "validation"
                     answer_slug = answer.slug
                     if private_used and answer.status != "answered":
                         result = unsupported_result(paid_course.public_only(passages))

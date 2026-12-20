@@ -447,7 +447,11 @@ def test_v4_start_marks_notice_and_background_but_keeps_no_situation(context_pac
     start, finish = stored
     assert (start["notice_version"], start["has_background"], start["context"]) == ("v4", background, context)
     # An answered v4 question carries its page's word; lizheng.ai decides whether it gets the page.
-    assert set(finish) == {"v", "event", "record_id", "status", "duration_ms", "answer", "error_code", "share_word"}
+    assert set(finish) == {"v", "event", "record_id", "status", "duration_ms", "answer", "error_code", "share_word", "diagnostics"}
+    assert "diagnostics" not in response.text and "diagnostics" not in finish["answer"]
+    diag = finish["diagnostics"]
+    assert diag["outcome"] == "answered" and diag["stage"] == "finished"
+    assert diag["cited"] == len(finish["answer"]["sources"]) and not diag["course"]
     assert re.fullmatch(r"[a-z0-9]{1,40}(?:-[a-z0-9]{1,40}){0,3}", finish["share_word"])
     # Neither history nor the situation is stored, only counted as background.
     assert "synthetic earlier" not in json.dumps(stored, ensure_ascii=False)
@@ -558,3 +562,33 @@ def test_a_reader_who_left_still_leaves_a_page_behind(context_pack, enabled, ops
     assert "event: result" not in response.text and len(checks) == 2
     assert [r["event"] for r in stored] == ["start", "finish"]
     assert stored[1]["status"] == "answered" and stored[1]["share_word"] == "career-choice"
+
+
+def test_retrieval_failure_stays_private_and_recognizable(context_pack, enabled, ops, monkeypatch):
+    records = []
+    def transport(request):
+        records.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+    app = create_app(context_pack, quota_store=MemoryQuotaStore(), query_record_transport=httpx.MockTransport(transport))
+    def fail(*args, **kwargs):
+        raise AttributeError("PRIVATE_TRACE_NEVER_LOG")
+    with TestClient(app) as client:
+        monkeypatch.setattr(app.state.index, "retrieve", fail)
+        response = post(client, payload(query_log_notice="v4"), **identity())
+    assert events(response)[-1][1]["code"] == "request_failed"
+    assert "PRIVATE_TRACE_NEVER_LOG" not in response.text + str(records)
+    assert "diagnostics" not in response.text
+    assert records[-1]["diagnostics"] == dict(v=1, route="search", stage="retrieval", outcome="retrieval_error",
+        candidates=0, selected=0, cited=0, course_candidates=0, course_cited=0, semantic=False,
+        course=False, selection_fallback=False)
+
+
+def test_private_diagnostics_preserve_answered_partial_and_distinguish_gaps():
+    from server.diagnostics import Diagnostics
+    diag = Diagnostics(stage="retrieval", fact_gap=True)
+    assert diag.result("unsupported", None) == ("retrieval", "fact_gap")
+    assert diag.result("answered", None) == ("finished", "answered")
+    assert diag.result("sources-only", "invalid_answer") == ("validation", "validation_error")
+    assert diag.result("sources-only", "provider_timeout") == ("generation", "provider_error")
+    assert Diagnostics(stage="retrieval").result("unsupported", None)[1] == "no_candidates"
+    assert Diagnostics(stage="selection", candidates=3).result("unsupported", None)[1] == "no_evidence"

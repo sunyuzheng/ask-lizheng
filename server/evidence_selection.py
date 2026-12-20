@@ -18,12 +18,16 @@ def empty_answer():
 async def select_evidence(client, token, model, request, passages):
     from .answer_contract import CRITERIA, model_evidence
     from .answers import model_options
+    if passages and all(p.evidence.get("supplement") and p.evidence.get("fact_facet") == "duration"
+                        for p in passages):
+        return list(passages)
     payload = {
         "model": model, "temperature": 0, "max_tokens": 1200,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": "为有来源的问答挑选证据。保留能直接支撑回答、关键条件或必要分歧的excerpt，不为了凑数量保留旁枝。遵守同一回答合同：\n"
-                + "\n".join(CRITERIA[k]["instruction"] for k in ("relevance", "faithfulness", "attribution"))
+                + "\n".join(CRITERIA[k]["instruction"] for k in ("relevance", "faithfulness", "attribution", "time"))
+                + "\n实操问题优先保留直接演示该任务的实例和解释关键选择或验证的方法。只看正文相关性，公开或付费不影响排序。"
                 + "\n只能选给出的编号，不补写事实；没有相关正文可以为空。只输出JSON：{\"source_ids\":[\"S1\"]}。"},
             {"role": "user", "content": json.dumps({
                 **{k: request.get(k, [] if k == "history" else "") for k in ("question", "context", "history")},
@@ -47,6 +51,6 @@ async def select_evidence(client, token, model, request, passages):
             return [p for p in passages if p.source["id"] in ids or
                     (p.evidence.get("supplement") and p.evidence.get("fact_scope") in {"current", "legacy"}
                      and not p.evidence.get("fact_placed_only"))]
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, IndexError, TypeError):
         # A failed ranking method cannot make an otherwise usable source ineligible.
         return passages

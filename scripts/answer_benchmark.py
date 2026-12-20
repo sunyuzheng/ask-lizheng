@@ -183,7 +183,7 @@ async def generate(args, token: str, client=None) -> dict:
             started = time.perf_counter()
             context, history = case.get("context", ""), case.get("history", [])
             lookup = index.factual_lookup(case["question"], context, history, intent=case["intent"])
-            if (lookup is None or lookup.gap or not lookup.passages
+            if (lookup is None or not lookup.passages or (lookup.gap and not lookup.passages[0].evidence.get("fact_limit"))
                     or impl.answers.attribution_clarification(case["question"], context, history)):
                 raise ValueError("Case is outside direct fact generation: " + case["id"])
             fact_cases[case["id"]] = {"route": "generate", "passages": lookup.passages, "cards": [],

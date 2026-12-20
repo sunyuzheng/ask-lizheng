@@ -39,3 +39,14 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertEqual([c.args[0].get_header("Authorization") for c in read.call_args_list],
                          ["Bearer builder", "Bearer builder", None, "Bearer github"])
+
+    def test_course_requires_both_indexes_when_enabled(self):
+        for ready in [False, True]:
+            with patch.object(health, "get", side_effect=[
+                {"cost_ceiling_usd": 1000, "lifetime_cost_usd": 5}, {"status": "HEALTHY"},
+                {"model_ready": True, "semantic_ready": True, "paid_course_ready": True,
+                 "paid_course_semantic_ready": ready, "context_commit": "abc"},
+                {"sha": "abc", "commit": {"committer": {"date": "2026-12-01T00:00:00Z"}}},
+            ]):
+                problems, _ = health.check("builder", health.datetime.now(health.timezone.utc))
+                self.assertEqual(any("课程" in p for p in problems), not ready)

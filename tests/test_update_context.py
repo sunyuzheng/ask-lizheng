@@ -61,7 +61,7 @@ def test_live_settings_must_match_the_repository(meta, same):
 @pytest.mark.parametrize("bad", [
     {"context_commit": OLD}, {"context_release": "old"}, {"semantic_ready": False}, {"model_ready": False},
     {"answer_engine_sha256": "a" * 64}, {"model": "another-model"}, {"reasoning_effort": "unexpected"},
-    {"ops_logging": {"enabled": False}}, {"paid_course_ready": False},
+    {"ops_logging": {"enabled": False}}, {"paid_course_ready": False}, {"paid_course_semantic_ready": False},
 ])
 def test_wait_live_checks_actual_engine_and_release(monkeypatch, bad):
     engine = {"answer_engine_sha256": "b" * 64, "reasoning_effort": "low"}

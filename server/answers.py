@@ -81,8 +81,14 @@ class InvalidAnswer(ValueError):
     """Fixed validation reason safe to return to the same provider for repair."""
 
 
-def strict_schema() -> dict:
-    schema = ModelAnswer.model_json_schema()
+class FactOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order: list[str] = Field(min_length=1, max_length=8)
+    slug: str = Field(max_length=120)
+
+
+def strict_schema(answer_type=ModelAnswer) -> dict:
+    schema = answer_type.model_json_schema()
     for node in [schema, *schema.get("$defs", {}).values()]:
         if node.get("type") == "object":
             node["additionalProperties"] = False
@@ -298,16 +304,23 @@ def answer_payload(model: str, request: dict, passages: list[Passage]) -> dict:
             .replace("公开资料", "授权资料").replace("公开证据", "授权证据")
             + "\n付费教材可用于讲清知识和举例。用自己的话解释，不续写、逐段复现或翻译教材，"
               "引用对应课节编号，短引由服务器展示。课程知识不能证明购买权益或立正本人立场。")
-    if constrained(passages):
-        payload["messages"][0]["content"] += "\n" + lookup_instructions(passages)
+    lookup = constrained(passages)
+    if lookup:
+        payload["messages"][0]["content"] = lookup_instructions(passages)
+        payload["response_format"]["json_schema"]["schema"] = strict_schema(FactOrder)
+    elif any(p.source.get("text_access") == "excerpt-only" for p in passages):
+        payload["messages"][0]["content"] += (
+            "\n本次可用的来源编号为 " + "、".join(p.source["id"] for p in passages)
+            + "。沿用原编号，包括跳号。最多三段，正文和 source_reasons 共用这些编号。")
     payload.update(model_options(model))
-    if payload["stream"]:
+    if payload["stream"] and not lookup:
         payload["messages"][0]["content"] += "\n为逐段展示，JSON 顶层字段按 status、summary、sections、followups、clarifying_questions、limitations、source_reasons、slug 的顺序输出；先确定 status，再写 sections。"
     if model in {"deepseek-v4-pro", "deepseek-v4-flash"}:
         # Builder's live endpoint rejects json_schema for this model. Supply
         # the same contract in the prompt and retain all server-side checks.
+        schema = payload["response_format"]["json_schema"]["schema"]
         payload["response_format"] = {"type": "json_object"}
-        payload["messages"][0]["content"] += "\n输出 JSON 必须符合以下 schema（所有字段必填，不得增加字段）：" + json.dumps(strict_schema(), ensure_ascii=False)
+        payload["messages"][0]["content"] += "\n输出 JSON 必须符合以下 schema（所有字段必填，不得增加字段）：" + json.dumps(schema, ensure_ascii=False)
     return payload
 
 
@@ -315,7 +328,7 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                       on_progress=None, on_partial=None, first_content: float | None = None) -> ModelAnswer:
     """One model's answer by the shared deadline. With first_content, a streamed first attempt that
     has written nothing by then, or fails before it writes, raises ProviderStalled."""
-    from .current_facts import constrained, validates_lookup
+    from .current_facts import constrained, ordered_facts, validates_lookup
     fact_lookup = constrained(passages)
     if fact_lookup:
         # A coherent group (including summary, headings and gaps) is only
@@ -365,15 +378,21 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                 if not isinstance(content, str) or len(content) > 36000:
                     content = ""
                     raise InvalidAnswer("输出必须是有界的 JSON 字符串。")
-                answer = ModelAnswer.model_validate_json(content)
+                if fact_lookup:
+                    plan = FactOrder.model_validate_json(content)
+                    answer = ModelAnswer(**ordered_facts(plan.order, passages), slug=plan.slug)
+                else:
+                    answer = ModelAnswer.model_validate_json(content)
             except (ValueError, TypeError, KeyError, AttributeError) as exc:
                 if isinstance(exc, InvalidAnswer):
                     raise
+                if fact_lookup:
+                    raise InvalidAnswer("只返回 order 与 slug，order 必须逐个列出每个已给编号且不重复。") from None
                 raise InvalidAnswer("输出不是完整、有效且符合 schema 的 JSON；请检查所有字段及数量和长度限制。") from None
             normalize_source_bindings(answer, passages)
             validate_answer(answer, passages)
             if fact_lookup and not validates_lookup(answer, passages):
-                raise InvalidAnswer("请逐行使用提供的完整事实陈述及其编号，标题用对应 subject 或公开说明，其余可选内容留空。")
+                raise InvalidAnswer("无法核对全部事实，请只按约定返回完整的编号排序。")
             return answer
         except InvalidAnswer as exc:
             if not attempt:
@@ -381,7 +400,9 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                     await on_progress({"stage": "repairing", "message": "回答中的来源标注或格式需要修正，正在重新整理…"})
                 if content:
                     payload["messages"].append({"role": "assistant", "content": content})
-                payload["messages"].append({"role": "user", "content": "上一份输出未通过服务器核对：" + str(exc) + " 请依据同一批证据修复完整 JSON，不生成链接、不编造来源编号、不把发现用元数据当正文依据。不解释修复过程，只返回符合 schema 的对象。"})
+                known = "、".join(p.source["id"] for p in passages)
+                payload["messages"].append({"role": "user", "content": "上一份输出未通过服务器核对：" + str(exc)
+                    + " 只使用这些原编号：" + known + "。请按同一批证据修复完整 JSON，不生成链接，不把发现用元数据当正文依据。只返回符合 schema 的对象。"})
                 continue
             failure = ProviderFailure("invalid_answer")
         except ProviderFailure as exc:
@@ -693,13 +714,14 @@ def assemble_answer(answer: ModelAnswer, passages: list[Passage], final: bool = 
     """The answer as readers get it: server-owned sources, and no source number except as a mark.
     A partial answer keeps the model's numbers, since pages match its sources by number to the
     candidates already shown; the final one is numbered 1 to n."""
-    from .current_facts import bound_summary
+    from .current_facts import bound_summary, partial_fact
     titles = {passage.source["id"]: short_title(passage.source["title"]) for passage in passages}
     known = set(titles)
     # The limits are the model's own (ModelAnswer, AnswerSection, validate_answer), which the archive checks again.
     answer = answer.model_copy(update={
         "summary": cite_before_stop(unlabeled(bound_summary(answer, passages), titles, 350, known)),
-        "limitations": cite_before_stop(unlabeled(answer.limitations, titles, 900, known)),
+        "limitations": (passages[0].evidence["fact_limit"] if partial_fact(passages)
+                        else cite_before_stop(unlabeled(answer.limitations, titles, 900, known))),
         "sections": [section.model_copy(update={"heading": unlabeled(section.heading, titles, 90),
                                                 "body": cite_before_stop(unlabeled(section.body, titles, 2600, set(section.source_ids)))})
                      for section in answer.sections],

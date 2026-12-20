@@ -226,7 +226,7 @@ def test_public_entrypoint(fact_pack, monkeypatch, corrupt, intent):
         prompts.append(prompt)
         a = model_response(prompt)
         if not corrupt:
-            a["summary"] = "公开资料里的相关说明如下。"
+            a = {"order": ["S1", "S2"], "slug": "duration"}
         stale = "每门都要40小时，总共80小时。"
         if corrupt in ("summary", "limitations"):
             a[corrupt] = stale
@@ -235,9 +235,7 @@ def test_public_entrypoint(fact_pack, monkeypatch, corrupt, intent):
         elif corrupt in ("body", "heading"):
             a["sections"][0][corrupt] = stale
         elif corrupt in ("source_ids", "omit"):
-            a["sections"][0]["body"] = a["summary"]
-            if corrupt == "omit":
-                a["sections"][0]["source_ids"] = ["S1"]
+            a = {"order": ["S1", "S3"] if corrupt == "source_ids" else ["S1"], "slug": "duration"}
         content = json.dumps(a, ensure_ascii=False)
         stream = "data: " + json.dumps({"choices": [{"delta": {"content": content}, "finish_reason": "stop"}]}) + "\n\ndata: [DONE]\n\n"
         return httpx.Response(200, text=stream, headers={"content-type":"text/event-stream"})
@@ -399,3 +397,65 @@ def test_present_question_after_a_historical_premise(fact_pack):
         assert ix.factual_lookup("我看过旧公告，现在帮我找以前 AI Builders 那期视频", intent=mode) is None
     ps = ix.retrieve("我适合学 AI Builders 吗？", intent="apply")
     assert ps[0].evidence["supplement"] and ps[0].source["url"] == FAQ
+
+
+@pytest.mark.parametrize("join", ["和", "与", "+", "加上", "、", " and "])
+def test_coordinated_course_totals_retain_subjects_and_limits(fact_pack, join):
+    ix = lookup_index(fact_pack)
+    found = ix.factual_lookup(f"AI Builders {join} Architect 总共要多久？")
+    assert not found.gap
+    assert [p.evidence["fact_subject"] for p in found.passages] == ["AI Builders", "AI Architect"]
+    assert "总时长" in found.passages[0].evidence["fact_limit"]
+    assert not ix.factual_lookup("Architect 要多久？")
+    assert "fact_limit" not in ix.factual_lookup("AI Builders 要多久？").passages[0].evidence
+    assert not any(n == "AI Architect" for _, _, n in ix.fact_catalog.names_in("ai builders 和 aws solutions architect"))
+
+
+def test_bounded_partial_answer_and_legacy_scope(fact_pack, monkeypatch):
+    monkeypatch.setenv("AI_BUILDER_TOKEN", "synthetic")
+    monkeypatch.setenv("AI_MODEL", "deepseek-v4-flash")
+    def provider(request):
+        payload = json.loads(request.content)
+        sources = json.loads(payload["messages"][1]["content"])["sources"]
+        assert 'order' in payload["messages"][0]["content"]
+        content = json.dumps({"order": [p["id"] for p in reversed(sources)], "slug": "order"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
+    with TestClient(create_app(fact_pack, httpx.MockTransport(provider))) as client:
+        def ask(q):
+            response = events(client.post("/api/ask", json={"question": q}))
+            assert not any(kind == "partial" for kind, _ in response)
+            assert response[-1][1]["status"] == "answered"
+            return response[-1][1]
+        r = ask("AI Builders 和水彩课总共要多久？")
+        assert "40小时" in r["summary"] and "总时长" in r["limitations"] and len(r["sources"]) == 1
+        assert len(ask("已购 Agentic AI，单独 Stay 会员能学什么？")["sources"]) == 2
+        assert "成交价" in ask("完整计划现在多少钱，权益呢？")["limitations"]
+        assert "时间" in ask("立正哪年离开 Statsig？")["limitations"]
+
+
+def test_timing_advice_uses_only_applicable_anchors_but_keeps_real_history(fact_pack):
+    ix = lookup_index(fact_pack)
+    q = "我每周只有5小时，学完AI Builders和AI Architect要多久，我怎么安排？"
+    rows = ix.retrieve(q, intent="apply")
+    assert len(rows) == 2 and all(p.evidence.get("supplement") for p in rows)
+    assert {p.source["url"] for p in rows} == {FAQ}
+    assert any(p.source["url"] == OLD for p in ix.retrieve("8月旧版 Academy 当时怎么安排？", intent="apply"))
+    assert any(p.source["url"] == OLD for p in ix.retrieve("AI Builders 多久？每周学完怎么用到项目里？", intent="apply"))
+
+
+def test_fact_plans_reject_dropped_duplicated_or_invented_ids(fact_pack):
+    from server.current_facts import ordered_facts
+    rows = lookup_index(fact_pack).factual_lookup("AI Builders 与 AI Architect 多久？").passages
+    for order in [["S1"], ["S1", "S1"], ["S1", "S3"], ["S2", "S1", "S2"]]:
+        with pytest.raises(ValueError):
+            ordered_facts(order, rows)
+    assert ordered_facts(["S2", "S1"], rows)["sections"][0]["body"].startswith("AI Architect")
+
+
+def test_reader_pace_is_application_even_without_an_advice_verb(fact_pack):
+    ix = lookup_index(fact_pack)
+    q = "我每周5小时，AI Builders 多久能学完？"
+    assert ix.factual_lookup(q) is None
+    rows = ix.retrieve(q, intent="understand")
+    assert len(rows) == 1 and rows[0].evidence["fact_facet"] == "duration"
+    assert rows[0].evidence["supplement"]
