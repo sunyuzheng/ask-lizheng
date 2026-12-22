@@ -37,6 +37,7 @@ from .quota import QuotaAdmission
 from . import paid_course
 from .query_records import QueryRecorder
 from .ops_records import OpsRecorder, archived_answer, share_word
+from .originals import originals
 from .curate import CURATE_BODY_LIMIT, CURATE_HEADER, CurateRequest, curate_question, verify_curate_proof
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +65,11 @@ class HistoryItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(max_length=2000)
     summary: str = Field(max_length=1500)
+
+
+class OriginalsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=300)
 
 
 class AskRequest(BaseModel):
@@ -200,6 +206,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         application.state.answer_map = await asyncio.to_thread(read_answer_map, (context_root or ROOT / "data" / "context").parent / "answer-map.json")
         application.state.limiter = RateLimiter(int(os.getenv("ASK_RATE_PER_MINUTE", "12")))
         application.state.slots = asyncio.Semaphore(max(1, min(6, int(os.getenv("ASK_CONCURRENCY", "3")))))
+        application.state.originals_slots = asyncio.Semaphore(2)
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(85, connect=10, pool=5),
             limits=httpx.Limits(max_connections=6, max_keepalive_connections=3),
@@ -363,6 +370,17 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         sources = [p.source for p in passages]
         editions = application.state.index.knowledge.editions_for(sources)
         return {"sources": sources, **({"editions": editions} if editions else {})}
+
+    @application.post("/api/originals")
+    async def original_words(request: Request, payload: OriginalsRequest):
+        """His own words on a question, with no model anywhere (docs/ORIGINALS.md): nothing is asked of a
+        provider, counted against a reader's day, or kept. The text goes in the body, never in an address."""
+        rate_check(request, "originals", 10)
+        if not application.state.index.documents:
+            raise HTTPException(503, "原文暂时无法读取，请稍后再试。")
+        async with application.state.originals_slots:
+            found = await asyncio.to_thread(originals, application.state.index, application.state.semantic, payload.question)
+        return {"originals": found}
 
     @application.get("/api/quota")
     async def quota_status(request: Request):
