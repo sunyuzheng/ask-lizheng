@@ -65,7 +65,7 @@ python3 -m venv .venv
 
 要立即补查资料，运行 `gh workflow run update-context.yml -R sunyuzheng/ask-lizheng`。资料清单没变时默认跳过部署。任务串行执行，首次检查碰到主分支变化时可重新检出一次，构建或部署失败不会在同一次运行中反复重试。部署令牌只保存在受保护的 `builder` 环境，轮换时同步更新。
 
-索引建好后，`scripts/build_answer_map.py` 用它和语料重排材料地图（`data/answer-map.json`，回答服务在 `/api/answer-map` 提供给页面），几秒钟、不调用模型；地图和当前资料版本对不上时测试不通过。
+索引建好后，`scripts/build_answer_map.py` 用它和语料重排材料地图（`data/answer-map.json`，回答服务在 `/api/answer-map` 提供给页面），并写出每份的标题、原文和相近的几份（`data/answer-map-names.json`，`/api/answer-map/names`），几秒钟、不调用模型；地图和当前资料版本对不上时测试不通过。
 
 重建索引只为新的或改过的文字窗口调用 embedding，其余向量按文字哈希原样保留；向量文件固定叫 `vectors.f32`，所以 Git 只多存变化的部分。手动做同样的事（例如排查）：
 

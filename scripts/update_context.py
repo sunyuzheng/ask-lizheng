@@ -39,7 +39,7 @@ LOCK = "data/context-lock.json"
 LIVE_TAG = "context-live"
 META_URL = "https://ask-lizheng.ai-builders.space/api/meta"
 AUTHOR = ("Yuzheng Sun", "sunyuzheng@gmail.com")
-DATA = ("data/context", LOCK, "data/semantic", "data/answer-map.json")
+DATA = ("data/context", LOCK, "data/semantic", "data/answer-map.json", "data/answer-map-names.json")
 SHA = re.compile(r"[a-f0-9]{40}")
 
 

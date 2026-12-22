@@ -237,8 +237,10 @@ def test_commit_holds_only_context_data_under_the_owner(tmp_path, monkeypatch):
     (repo / "data/context/新材料.md").write_text("公开正文")
     (repo / "data/semantic/vectors.f32").write_bytes(b"\0" * 8)
     (repo / "data/answer-map.json").write_text("{}")
+    (repo / "data/answer-map-names.json").write_text("{}")
     updater.commit_data("Add essays", OLD, LOCK, NEWER, {"embedded_windows": 1, "reused_windows": 2})
-    assert "data/answer-map.json" in git(repo, "show", "--name-only", "--format=", "HEAD")
+    committed = git(repo, "show", "--name-only", "--format=", "HEAD").split()
+    assert {"data/answer-map.json", "data/answer-map-names.json"} <= set(committed)
     assert git(repo, "log", "-1", "--format=%an <%ae>|%cn <%ce>").strip() == "Yuzheng Sun <sunyuzheng@gmail.com>|Yuzheng Sun <sunyuzheng@gmail.com>"
     assert "Update context to Open Context aaaaaaa" in git(repo, "log", "-1", "--format=%B")
     (repo / "README.md").write_text("changed")

@@ -21,10 +21,22 @@ export function loadAnswerMap(url = '/api/answer-map') {
   return loading;
 }
 
+let naming;
+/** Every stroke's title, original and nearest materials, by its key; read once someone opens the map. */
+export function loadAnswerMapNames(url = '/api/answer-map/names') {
+  naming ??= fetch(url, {credentials: 'omit'})
+    .then(response => { if (!response.ok) throw new Error(`answer map names: ${response.status}`); return response.json(); })
+    .then(data => new Map(data.k.map((key, i) => [key, {title: data.t[i], url: openableUrl(data.u[i]), members: data.m[i] === '1',
+      near: (data.n?.[i] || []).map(j => data.k[j])}])))
+    .catch(error => { naming = null; throw error; });
+  return naming;
+}
+
 const MINT = '143,212,164';
 const GOLD = '226,194,124';
 const CREAM = '248,241,228';
 const TAU = Math.PI * 2;
+const BAND = {top: 24, bottom: 21};      // over the band its numbers, under it the years
 const YEAR_MS = 365.25 * 864e5;
 const YOUTUBE = /(?:youtube\.com\/(?:watch\?v=|live\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
 // The words drawn on the map; the homepage's English page passes its own.
@@ -53,7 +65,11 @@ function indexMap(data) {
     : first + Math.min(1, Math.max(0, (data.r[i] / 1000 - inner) / (outer - inner))) * (last - first)));
   let latest = first + 1;
   for (const value of when) if (value > latest) latest = value;
-  return {...data, byKey, byVideo, cardIndex: new Map(data.cards.map((card, i) => [card.id, i])), when, latest};
+  // Each row's strokes in time, for a finger sliding along it.
+  const lanes = data.topics.map(() => []);
+  data.keys.forEach((_, i) => { if (when[i] >= first) lanes[data.g[i]]?.push(i); });
+  lanes.forEach(lane => lane.sort((a, b) => when[a] - when[b]));
+  return {...data, byKey, byVideo, cardIndex: new Map(data.cards.map((card, i) => [card.id, i])), when, latest, lanes};
 }
 
 /** The stroke a source belongs to: by its public copy's path, else by its video. */
@@ -71,6 +87,8 @@ export function sourceItem(map, source, key = '') {
 }
 
 const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+const FOLD_MS = 720;
+const swing = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
 /** A point on a thread (a cubic curve, [x0, y0, x1, y1, x2, y2, x3, y3]). */
 function along(path, u) {
@@ -95,9 +113,15 @@ export function openableUrl(value) {
  * The map on a canvas. `ambient` is the start screen's: nothing on it is pointed at, and the
  * strokes it is given (another reader's question) change with a crossfade. `words` names the
  * question at the right ('你的问题' under one's own answer) and the tooltips' labels.
+ *
+ * One object, two sizes (2026-12-22): folded (`fold` 1) every stroke stands in one band, the start
+ * of a visit and the head of an answer's originals; opened (0) it is the eight rows. `heights`
+ * ({open, band}) lets it move between them, and it sizes its own stage while it does. Opened under
+ * an answer it can be explored: any stroke under the finger names itself (`onPick`), and what is
+ * picked stays picked.
  */
 export class AnswerMap {
-  constructor(canvas, map, {onSelect, reduce = false, ambient = false, words = {}} = {}) {
+  constructor(canvas, map, {onSelect, onPick, onOpen, reduce = false, ambient = false, words = {}, fold = 0, heights = null} = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.map = map;
@@ -105,6 +129,14 @@ export class AnswerMap {
     this.reduce = reduce;
     this.ambient = ambient;
     this.words = {...WORDS, ...words};
+    this.onPick = onPick;
+    this.onOpen = onOpen;
+    this.fold = this.foldTo = fold;
+    this.heights = heights;
+    this.explore = false;
+    this.picked = -1;
+    this.near = [];
+    this.wave = null;               // the crest that follows the finger: {g, x, k}
     this.state = {live: false, stage: '', candidates: [], cards: [], cited: [], sources: new Map(), selected: null};
     this.seen = new Map();          // when each thing first appeared: 'c:<item>', 'k:card', 'n:<item>'
     this.fading = new Map();        // strokes no longer lit, by when they went out (ambient)
@@ -155,15 +187,63 @@ export class AnswerMap {
     this.wake();
   }
 
+  /** Open into its rows (0) or fold into the band (1). */
+  setFold(to) {
+    if (to === this.foldTo) return;
+    this.foldFrom = this.fold;
+    this.foldTo = to;
+    this.foldAt = performance.now();
+    if (this.reduce || !this.heights) { this.fold = to; this.fit(); }
+    this.wake();
+  }
+
+  /** Whether a finger on the rows names what is under it. */
+  setExplore(on) {
+    this.explore = on;
+    if (!on) this.picked = -1;
+    this.wake();
+  }
+
+  pick(i) {
+    if (i === this.picked) return;
+    this.picked = i;
+    this.wake();
+  }
+
+  /** What is close in meaning to the answer's originals: lit one after another once opened. */
+  setNear(items) {
+    const now = performance.now();
+    this.near = items;
+    items.forEach((i, n) => { if (!this.seen.has(`r:${i}`)) this.seen.set(`r:${i}`, this.reduce ? now - 5000 : now + 500 + n * 110); });
+    this.wake();
+  }
+
+  /** The stroke nearest a point of the opened rows, or -1 off them. */
+  nearest({x, y}) {
+    const g = Math.floor((y - this.top) / this.laneH);
+    const lane = this.map.lanes[g];
+    if (!lane?.length || x < this.left - 14 || x > this.w - this.right + 14) return -1;
+    return lane.reduce((best, i) => (Math.abs(this.x(this.map.when[i]) - x) < Math.abs(this.x(this.map.when[best]) - x) ? i : best), lane[0]);
+  }
+
   resize() {
+    this.fit();
+    this.wake();
+  }
+
+  fit() {
+    if (this.heights) this.canvas.parentElement.style.height = `${this.heights.open + (this.heights.band - this.heights.open) * this.fold}px`;
     const box = this.canvas.getBoundingClientRect();
     if (!box.width || !box.height) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.canvas.width = Math.round(box.width * dpr);
-    this.canvas.height = Math.round(box.height * dpr);
+    // Setting a canvas's size clears it, so only when it changed: the observer reports, after a
+    // frame of folding is drawn, the size that frame gave it.
+    const width = Math.round(box.width * dpr), height = Math.round(box.height * dpr);
+    if (width === this.canvas.width && height === this.canvas.height && this.w) return;
+    this.canvas.width = width;
+    this.canvas.height = height;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.layout(box.width, box.height);
-    this.wake();
   }
 
   /**
@@ -181,23 +261,32 @@ export class AnswerMap {
     ctx.font = `600 ${this.labelSize}px ${this.font}`;
     const widest = Math.max(...map.topics.map(topic => ctx.measureText(topic.l).width));
     this.gap = this.narrow ? 9 : 12;
-    this.left = (this.ambient ? 0 : this.narrow ? 20 : 18) + Math.ceil(widest) + this.gap;
-    this.right = this.ambient ? 44 : this.narrow ? 64 : 80;
-    this.top = this.ambient ? 16 : this.narrow ? 30 : 32;
-    this.bottom = this.narrow ? 26 : 28;
-    this.laneH = (h - this.top - this.bottom) / map.topics.length;
+    const f = this.fold, mix = (a, b) => a + (b - a) * f, edge = this.narrow ? 20 : 18;
+    const openH = this.heights?.open ?? h, bandH = this.heights?.band ?? h;
+    this.left = mix((this.ambient ? 0 : edge) + Math.ceil(widest) + this.gap, this.ambient ? 0 : edge);
+    this.right = mix(this.ambient ? 44 : this.narrow ? 64 : 80, 34);
+    this.top = mix(this.ambient ? 16 : this.narrow ? 30 : 32, BAND.top);
+    const under = this.narrow ? 26 : 28;
+    this.bottom = mix(under, BAND.bottom);
+    this.rowsTop = this.ambient ? 16 : this.narrow ? 30 : 32;
+    this.laneH = (openH - this.rowsTop - under) / map.topics.length;
+    this.bandY = (BAND.top + bandH - BAND.bottom) / 2;
+    this.bandSpan = (bandH - BAND.top - BAND.bottom) / 2;
     const today = map.years[0] + (Date.now() - Date.UTC(map.years[0], 0, 1)) / YEAR_MS;
     this.t0 = map.years[0];
     // The breathing room on the right must not create a future January tick.
     this.lastYear = Math.floor(Math.max(map.latest, today));
     this.t1 = Math.max(map.latest, today) + 0.03;
-    this.nodeX = w - this.right * 0.48;
-    this.nodeY = this.top + (h - this.top - this.bottom) / 2;
+    this.nodeX = w - mix((this.ambient ? 44 : this.narrow ? 64 : 80) * 0.48, 17);
+    this.nodeY = mix(this.rowsTop + (openH - this.rowsTop - under) / 2, this.bandY);
   }
 
   x(when) { return this.left + (Math.min(this.t1, Math.max(this.t0, when)) - this.t0) / (this.t1 - this.t0) * (this.w - this.left - this.right); }
 
-  laneY(g) { return this.top + this.laneH * (g + 0.5); }
+  laneY(g) { const row = this.rowsTop + this.laneH * (g + 0.5); return row + (this.bandY - row) * this.fold; }
+
+  /** Half a stroke's height: a share of its row, or the band's. */
+  half(share, inBand = 1) { const row = this.laneH * share; return row + (this.bandSpan * inBand - row) * this.fold; }
 
   /** Where a material's stroke is; a source the layout has no day for goes by its own date. */
   place(i, source) {
@@ -221,13 +310,21 @@ export class AnswerMap {
     let down = null;
     const at = event => { const b = c.getBoundingClientRect(); return {x: event.clientX - b.left, y: event.clientY - b.top}; };
     const hit = p => this.hits.find(h => p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h);
-    const onDown = event => { down = at(event); };
+    const exploring = () => this.explore && this.fold < 0.5;
+    const name = i => { if (i >= 0 && i !== this.picked) { this.pick(i); this.onPick?.(i); } };
+    const onDown = event => { down = at(event); down.touch = event.pointerType !== 'mouse'; if (exploring() && !hit(down)?.source) name(this.nearest(down)); };
     const onMove = event => {
       const p = at(event);
       if (down && Math.hypot(p.x - down.x, p.y - down.y) > 6) down.moved = true;
       const h = hit(p);
+      if (exploring()) {
+        if (down || event.pointerType === 'mouse') name(this.nearest(p));
+        this.hover = null;
+        c.style.cursor = h?.source || this.nearest(p) >= 0 ? 'pointer' : 'default';
+        return;
+      }
       if ((h?.id || null) !== (this.hover?.id || null)) { this.hover = h || null; this.wake(); }
-      c.style.cursor = h?.source ? 'pointer' : 'default';
+      c.style.cursor = h?.source || (this.onOpen && this.fold > 0.5) ? 'pointer' : 'default';
     };
     const onUp = event => {
       if (down && !down.moved) {
@@ -238,7 +335,9 @@ export class AnswerMap {
             const box = c.getBoundingClientRect();
             return box.width ? new DOMRect(box.left + h.x, box.top + h.y, h.w, h.h) : null;
           }}});
-        }
+        } else if (this.fold > 0.5) this.onOpen?.(-1);
+        // A mouse has been naming strokes on its way here, so its click opens one; a finger's tap names it.
+        else if (exploring() && !down.touch && this.nearest(down) >= 0) this.onOpen?.(this.nearest(down));
       }
       down = null;
     };
@@ -262,7 +361,13 @@ export class AnswerMap {
     // The start screen's map moves slowly; half the frames are enough for it.
     if (this.ambient && now - this.lastDraw < 30) { this.frame = requestAnimationFrame(t => this.draw(t)); return; }
     this.lastDraw = now;
-    const {ctx, map, state} = this;
+    if (this.fold !== this.foldTo) {
+      const k = Math.min(1, (now - this.foldAt) / FOLD_MS);
+      this.fold = k === 1 ? this.foldTo : this.foldFrom + (this.foldTo - this.foldFrom) * swing(k);
+      this.fit();
+    }
+    const {ctx, map, state, fold} = this;
+    const rows = (1 - fold) ** 2;   // how much of what only the rows have is there
     const live = state.live && !this.reduce;
     const stage = state.stage;
     const searching = live && (stage === 'retrieving' || stage === 'matching');
@@ -288,7 +393,7 @@ export class AnswerMap {
     const dim = state.done ? 1 : focus;
     // Rows name themselves brighter where the candidates are, and once answered, the cited sources.
     const activeLanes = new Set([...(state.done && citedItems.size ? citedItems : items).keys()].map(i => map.g[i]));
-    const span = this.laneH * 0.3;
+    const span = this.half(0.3);
     const bottomY = this.h - this.bottom;
 
     // Years: a faint line where each begins, its name in the middle of its span; on a phone, where
@@ -312,9 +417,10 @@ export class AnswerMap {
     map.topics.forEach((topic, g) => {
       const y = this.laneY(g), on = activeLanes.has(g);
       ctx.font = `${on ? 600 : 400} ${this.labelSize}px ${this.font}`;
-      ctx.fillStyle = on ? `rgba(${MINT},0.95)` : `rgba(${CREAM},${this.ambient ? 0.34 : 0.62})`;
+      if (rows < 0.02) return;
+      ctx.fillStyle = on ? `rgba(${MINT},${0.95 * rows})` : `rgba(${CREAM},${(this.ambient ? 0.34 : 0.62) * rows})`;
       ctx.fillText(topic.l, this.left - this.gap, y);
-      ctx.strokeStyle = `rgba(${CREAM},0.045)`;
+      ctx.strokeStyle = `rgba(${CREAM},${0.045 * rows})`;
       ctx.beginPath(); ctx.moveTo(this.left, Math.round(y) + 0.5); ctx.lineTo(this.w - this.right + 4, Math.round(y) + 0.5); ctx.stroke();
     });
 
@@ -331,7 +437,7 @@ export class AnswerMap {
 
     // Every material: one stroke each, the rest a little quieter once an answer's are lit.
     const n = map.keys.length;
-    ctx.fillStyle = `rgba(${CREAM},${(this.ambient ? 0.15 : 0.17) * (1 - 0.3 * dim)})`;
+    ctx.fillStyle = `rgba(${CREAM},${((this.ambient ? 0.15 : 0.17) * (1 - fold) + 0.13 * fold) * (1 - 0.3 * dim)})`;
     for (let i = 0; i < n; i++) {
       if (items.has(i) || !(map.when[i] >= this.t0)) continue;
       ctx.fillRect(this.x(map.when[i]) - 0.5, this.laneY(map.g[i]) - span, 1, span * 2);
@@ -340,10 +446,43 @@ export class AnswerMap {
       if (items.has(i)) continue;
       const x = this.x(map.when[i]), d = x - beam;
       if (!(d >= 0 && d < 54)) continue;
-      const f = 1 - d / 54, reach = span + f * this.laneH * 0.1;
+      const f = 1 - d / 54, reach = span + f * this.laneH * 0.1 * (1 - fold);
       ctx.fillStyle = `rgba(${CREAM},${0.5 * f})`;
       ctx.fillRect(x - 0.5, this.laneY(map.g[i]) - reach, 1, reach * 2);
     }
+
+    // Close to the answer's originals, not used by it: lit, with no thread to the question.
+    if (this.explore) for (const i of this.near) {
+      const k = ease(since(`r:${i}`) / 0.7) * rows;
+      if (k <= 0 || citedItems.has(i)) continue;
+      const {x, y} = this.place(i), reach = this.laneH * 0.4;
+      const halo = ctx.createRadialGradient(x, y, 0, x, y, 9);
+      halo.addColorStop(0, `rgba(${MINT},${0.34 * k})`); halo.addColorStop(1, `rgba(${MINT},0)`);
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, 9, 0, TAU); ctx.fill();
+      ctx.fillStyle = `rgba(${MINT},${0.9 * k})`;
+      ctx.fillRect(x - 1, y - reach, 2, reach * 2);
+    }
+
+    // The stroke under the finger, and those around it rising as it passes.
+    const crest = this.picked >= 0 && rows > 0.5 ? {g: map.g[this.picked], x: this.x(map.when[this.picked])} : null;
+    if (crest) {
+      const from = this.wave?.g === crest.g ? this.wave.x : crest.x;
+      const x = this.reduce || Math.abs(crest.x - from) < 0.4 ? crest.x : from + (crest.x - from) * 0.34;
+      this.wave = {g: crest.g, x, moving: x !== crest.x};
+      const y = this.laneY(crest.g);
+      // Strokes published days apart fall on one another: each place is drawn once, a little
+      // brighter for more of them, so that a crowded month still reads as strokes.
+      const places = new Map();
+      for (const i of map.lanes[crest.g]) {
+        const at = Math.round(this.x(map.when[i]) / 2) * 2;
+        if (Math.abs(at - x) <= 60 && i !== this.picked) places.set(at, (places.get(at) || 0) + 1);
+      }
+      for (const [at, count] of places) {
+        const k = Math.exp(-(((at - x) / 24) ** 2)), reach = span + this.laneH * 0.26 * k;
+        ctx.fillStyle = `rgba(${CREAM},${Math.min(0.58, 0.26 + 0.08 * count) * k})`;
+        ctx.fillRect(at - 0.5, y - reach, 1, reach * 2);
+      }
+    } else this.wave = null;
 
     // The last question's strokes, going out.
     for (const [i, gone] of this.fading) {
@@ -359,7 +498,7 @@ export class AnswerMap {
     const cards = state.cards.map((pick, j) => {
       const card = map.cards[map.cardIndex.get(pick.id)];
       if (!card) return null;
-      return {card, k: ease(since(`k:${card.id}`) / 0.8), x: this.nodeX, y: Math.max(this.top, this.nodeY - 30 - j * (this.narrow ? 17 : 21))};
+      return {card, k: ease(since(`k:${card.id}`) / 0.8) * rows, x: this.nodeX, y: Math.max(this.top, this.nodeY - 30 - j * (this.narrow ? 17 : 21))};
     }).filter(Boolean);
     for (const {card, k, x, y} of cards) {
       ctx.strokeStyle = `rgba(${CREAM},${0.2 * k})`; ctx.lineWidth = 1;
@@ -386,24 +525,24 @@ export class AnswerMap {
       const {x, y} = this.place(i, source);
       if (!quiet) {
         const path = this.thread(x, y);
-        ctx.strokeStyle = `rgba(${tone},${(cited ? 0.7 : 0.3) * k})`;
+        ctx.strokeStyle = `rgba(${tone},${(cited ? 0.7 : 0.3) * k * rows})`;
         ctx.lineWidth = cited ? 1.3 : 1;
         ctx.beginPath(); ctx.moveTo(x, y);
         const steps = 28, upto = Math.round(steps * k);
         for (let s = 1; s <= upto; s++) { const p = along(path, s / steps); ctx.lineTo(p.x, p.y); }
         ctx.stroke();
-        threads.push({path, cited, tone});
+        if (rows > 0.5) threads.push({path, cited, tone});
         const flash = info.at < 0.6 ? 1 - info.at / 0.6 : 0;   // a candidate as it is found
         const r = 10 + 8 * flash;
         const halo = ctx.createRadialGradient(x, y, 0, x, y, r);
         halo.addColorStop(0, `rgba(${tone},${(cited ? 0.5 : 0.3 + 0.4 * flash) * k})`); halo.addColorStop(1, `rgba(${tone},0)`);
         ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
       }
-      const reach = this.laneH * (cited ? 0.42 : 0.36);
-      ctx.fillStyle = `rgba(${tone},${quiet ? 0.32 : 0.05 + 0.95 * k})`;
+      const reach = this.half(cited ? 0.42 : 0.36, cited ? 1.16 : 1);
+      ctx.fillStyle = `rgba(${tone},${quiet ? 0.32 : cited || this.ambient ? 0.05 + 0.95 * k : (0.05 + 0.95 * k) * (1 - 0.6 * fold)})`;
       ctx.fillRect(x - (cited ? 1 : 0.75), y - reach, cited ? 2 : 1.5, reach * 2);
-      if (cited) { ctx.beginPath(); ctx.arc(x, y, 3, 0, TAU); ctx.fill(); }
-      if (state.selected === info.id) {
+      if (cited && rows > 0.02) { ctx.beginPath(); ctx.arc(x, y, 3 * rows, 0, TAU); ctx.fill(); }
+      if (state.selected === info.id && rows > 0.5) {
         ctx.strokeStyle = `rgba(${CREAM},0.9)`; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.arc(x, y, 6.5, 0, TAU); ctx.stroke();
       }
@@ -422,23 +561,25 @@ export class AnswerMap {
 
     // The question, today, at the right.
     const pulse = live ? 0.5 + 0.5 * Math.sin(now / 420) : 0.6;
-    const core = ctx.createRadialGradient(this.nodeX, this.nodeY, 0, this.nodeX, this.nodeY, 26);
+    const ring = 1 - 0.3 * fold;   // smaller beside the band
+    const core = ctx.createRadialGradient(this.nodeX, this.nodeY, 0, this.nodeX, this.nodeY, 26 - 9 * fold);
     core.addColorStop(0, `rgba(${MINT},${0.26 + 0.12 * pulse})`); core.addColorStop(1, `rgba(${MINT},0)`);
-    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 26, 0, TAU); ctx.fill();
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 26 - 9 * fold, 0, TAU); ctx.fill();
     ctx.strokeStyle = `rgba(${MINT},0.9)`; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 8, 0, TAU); ctx.stroke();
-    ctx.fillStyle = `rgba(${MINT},0.95)`; ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 3, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 8 * ring, 0, TAU); ctx.stroke();
+    ctx.fillStyle = `rgba(${MINT},0.95)`; ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 3 * ring, 0, TAU); ctx.fill();
     if (stage === 'checking' || stage === 'repairing' || state.done) {
       const k = state.done ? 1 : ease(since(`stage:${stage}`) / 2.4);
       ctx.strokeStyle = `rgba(${MINT},0.95)`; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 12.5, -Math.PI / 2, -Math.PI / 2 + TAU * k); ctx.stroke();
+      ctx.beginPath(); ctx.arc(this.nodeX, this.nodeY, 12.5 * ring, -Math.PI / 2, -Math.PI / 2 + TAU * k); ctx.stroke();
     }
     if (!this.ambient) {
       ctx.font = `${this.narrow ? 11 : 11.5}px ${this.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = `rgba(${CREAM},0.6)`;
+      ctx.fillStyle = `rgba(${CREAM},${0.6 * rows})`;
       ctx.fillText(this.words.question, this.nodeX, this.nodeY + (this.narrow ? 28 : 31));
     }
     for (const {card, k, x, y} of cards) {
+      if (rows < 0.5) break;
       const glow = ctx.createRadialGradient(x, y, 0, x, y, 11);
       glow.addColorStop(0, `rgba(${CREAM},${0.4 * k})`); glow.addColorStop(1, `rgba(${CREAM},0)`);
       ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, 11, 0, TAU); ctx.fill();
@@ -448,13 +589,23 @@ export class AnswerMap {
       this.hits.push({id: `card:${card.id}`, title: card.title, x: x - 9, y: y - 9, w: 18, h: 18});
     }
 
+    // The picked stroke, under the numbers: its own colour if it needs a membership.
+    if (crest) {
+      const y = this.laneY(crest.g), reach = this.laneH * 0.66;
+      ctx.fillStyle = 'rgba(14,61,35,0.9)';   // room on both sides, among the others
+      ctx.fillRect(crest.x - 4.5, y - reach, 9, reach * 2);
+      ctx.fillStyle = this.names?.get(map.keys[this.picked])?.members ? `rgb(${GOLD})` : `rgb(${CREAM})`;
+      ctx.fillRect(crest.x - 1.25, y - reach, 2.5, reach * 2);
+      if (!citedItems.has(this.picked)) { ctx.beginPath(); ctx.arc(crest.x, y - reach, 3.5, 0, TAU); ctx.fill(); }
+    }
+
     // Numbers on the cited sources, as in the text; each opens its source. Left to right, each
     // above or below its stroke, or moved aside along the row, with a short line back.
     ctx.font = `600 11px ${this.font}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     const marks = [...citedItems].map(([i, info]) => ({info, ...this.place(i, state.sources.get(info.id))}))
       .sort((a, b) => a.x - b.x);
-    const taken = [{x: this.nodeX - 28, y: this.nodeY - 18, w: 56, h: 52}];
+    const taken = fold < 0.5 ? [{x: this.nodeX - 28, y: this.nodeY - 18, w: 56, h: 52}] : [];
     const clear = (x, y, w, h) => x >= this.left - 4 && y >= 1 && x + w <= this.w - 2 && y + h <= bottomY + 2
       && !taken.some(o => x < o.x + o.w + 2 && x + w + 2 > o.x && y < o.y + o.h + 2 && y + h + 2 > o.y);
     for (const {info, x, y} of marks) {
@@ -462,7 +613,7 @@ export class AnswerMap {
       const tone = membersOnly(state.sources.get(info.id)) ? GOLD : MINT;
       const k = ease(info.at / 0.5);
       const w = Math.max(17, ctx.measureText(label).width + 10), h = 16;
-      const reach = this.laneH * 0.42;
+      const reach = this.half(0.42, 1.16);
       const spots = [];
       for (let step = 0; step < 8; step++) {
         for (const dx of step ? [step * (w + 3), -step * (w + 3)] : [0]) {
@@ -515,7 +666,7 @@ export class AnswerMap {
       }
     }
 
-    const moving = live || (this.ambient && !this.reduce) || this.fading.size > 0 || now - this.lastActive < 2600
+    const moving = this.fold !== this.foldTo || this.wave?.moving || live || (this.ambient && !this.reduce) || this.fading.size > 0 || now - this.lastActive < 2600
       || [...this.seen.values()].some(t => now - t < 1500);
     if (moving && this.visible) this.frame = requestAnimationFrame(t => this.draw(t));
   }
@@ -526,12 +677,12 @@ export class AnswerMap {
  * what a saved image or PDF shows, numbers and all, with no observers and no animation. Returns
  * where each numbered stroke and its number landed, so a PDF can link them to their sources.
  */
-export function paintAnswerMap(canvas, map, state, {width, height, scale = 1, font = 'system-ui, sans-serif', words = {}}) {
+export function paintAnswerMap(canvas, map, state, {width, height, scale = 1, font = 'system-ui, sans-serif', words = {}, fold = 0}) {
   const view = Object.create(AnswerMap.prototype);
   Object.assign(view, {
     canvas, ctx: canvas.getContext('2d'), map, reduce: true, ambient: false, words: {...WORDS, ...words},
     state: {live: false, stage: '', candidates: [], cards: [], cited: [], sources: new Map(), selected: null},
-    seen: new Map(), fading: new Map(), hits: [], hover: null, visible: false, frame: 0, lastActive: 0, lastDraw: 0, font,
+    seen: new Map(), fading: new Map(), hits: [], hover: null, fold, foldTo: fold, heights: null, picked: -1, near: [], wave: null, explore: false, visible: false, frame: 0, lastActive: 0, lastDraw: 0, font,
   });
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);

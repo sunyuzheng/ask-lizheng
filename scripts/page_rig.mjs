@@ -29,6 +29,8 @@ const ANSWERS = OFFLINE ? '' : (process.env.ASK_RIG_ANSWERS || '').replace(/\/$/
 const META = {context_date: '', counts: {}, model: 'local-rig', mode: 'live', query_logging: {enabled: true, retention_days: 30},
   ops_logging: {enabled: true, retention: 'until_deleted', notice: 'v4', answer_archive: true, context_archive: false, public_display: 'as_asked'}};
 const READ_FROM_PRODUCTION = new Set(['/api/ask-lizheng/discovery/lists', '/api/ask-lizheng/discovery/detail', '/api/answer-map']);
+// Read here even when the rest is production's: what this checkout built.
+const BUILT_HERE = {'/api/answer-map/names': '../data/answer-map-names.json'};
 
 const json = (res, status, value) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); };
 const read = async path => {
@@ -80,6 +82,7 @@ const rig = {
           return json(res, 200, meta);
         }
         if (path === '/api/ask-lizheng/auth/session') return json(res, 200, {enabled: true, authenticated: false, founding: false, remaining: 3, login_ready: true, share_bonus: false});
+        if (BUILT_HERE[path]) return json(res, 200, JSON.parse(readFileSync(new URL(BUILT_HERE[path], import.meta.url), 'utf8')));
         if (path === '/api/ask-lizheng/usage') { res.statusCode = 204; return res.end(); }
         if (READ_FROM_PRODUCTION.has(path) && req.method === 'GET') {
           if (OFFLINE) return json(res, 200, await read(path + url.search));
@@ -105,12 +108,12 @@ const rig = {
           send('progress', {stage: 'retrieving', message: '正在查找相关公开材料…'});
           at(0.08, () => {
             send('sources', {phase: 'initial', provisional: true, sources: answer.sources.slice(0, 4)});
-            send('progress', {stage: 'matching', message: '正在筛选能直接回答问题的原文…'});
+            send('progress', {stage: 'matching', message: '正在挑能回答的原文…'});
           });
           at(0.12, () => send('sources', {phase: 'matched', provisional: true, sources: answer.sources.slice(0, 4)}));
           at(0.16, () => send('approach', {summary: '先找出材料里直接回应这个问题的判断，再看它成立的条件。', questions: ['这个判断在材料里是怎么说的？', '它在什么条件下成立？'], note: '这是整理方向，尚不是完整回答。'}));
-          at(0.17, () => send('progress', {stage: 'thinking', message: '正在根据找到的材料整理回答…'}));
-          at(0.22, () => send('progress', {stage: 'drafting', message: '回答内容已开始返回，正在整理完整段落与出处…'}));
+          at(0.17, () => send('progress', {stage: 'thinking', message: '选出6段原文，正在写…'}));
+          at(0.22, () => send('progress', {stage: 'drafting', message: '正在写回答…'}));
           if (failing) { at(0.4, () => { send('error', {code: 'request_failed', status: 502}); res.end(); }); return undefined; }
           // The answer so far, as Builder sends it: the summary, the sections written, the sources they cite.
           const draft = count => {
@@ -122,7 +125,7 @@ const rig = {
           if (repaired) {
             at(0.4, () => send('partial', draft(1)));
             at(0.5, () => send('progress', {stage: 'repairing', message: '回答中的来源标注或格式需要修正，正在重新整理…'}));
-            at(0.65, () => send('progress', {stage: 'drafting', message: '回答内容已开始返回，正在整理完整段落与出处…'}));
+            at(0.65, () => send('progress', {stage: 'drafting', message: '正在写回答…'}));
             at(0.7, () => send('partial', draft(0)));
             at(0.85, () => send('partial', draft(1)));
           } else {
@@ -130,7 +133,7 @@ const rig = {
             at(0.8, () => send('partial', draft(2)));
           }
           // No `share`: an answer made here has no page, and nothing asks lizheng.ai for one.
-          at(0.93, () => send('progress', {stage: 'checking', message: '回答已生成，正在核对来源编号和输出格式…'}));
+          at(0.93, () => send('progress', {stage: 'checking', message: '写完了，正在核对出处…'}));
           at(1, () => { send('result', {status: 'answered', ...answer, followups: ['这个判断成立的条件是什么？', '如果我是刚起步的人，先做哪一步？']}); res.end(); });
           return undefined;
         }

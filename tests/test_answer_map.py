@@ -85,7 +85,9 @@ def test_the_service_serves_the_map_beside_its_context(context_pack, tmp_path, m
     with TestClient(create_app(context_pack)) as client:
         packed = client.get("/api/answer-map", headers={"Accept-Encoding": "gzip"})
         plain = client.get("/api/answer-map", headers={"Accept-Encoding": "identity"})
-    assert asked == [context_pack.parent / "answer-map.json"]
+        names = client.get("/api/answer-map/names", headers={"Accept-Encoding": "identity"})
+    assert asked == [context_pack.parent / "answer-map.json", context_pack.parent / "answer-map-names.json"]
+    assert names.content == stored.read_bytes() and names.headers["cache-control"] == plain.headers["cache-control"]
     assert packed.status_code == plain.status_code == 200
     assert packed.json() == plain.json() == {"v": 1, "keys": ["videos/20250211-Y20_JOyMs3k"]}
     assert packed.headers["content-encoding"] == "gzip" and "s-maxage=3600" in packed.headers["cache-control"]
@@ -96,5 +98,27 @@ def test_the_service_serves_the_map_beside_its_context(context_pack, tmp_path, m
 def test_without_a_map_the_service_says_so(context_pack, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app_module, "read_answer_map", lambda path: None)
     with TestClient(create_app(context_pack)) as client:
-        response = client.get("/api/answer-map")
-    assert response.status_code == 404 and response.headers["cache-control"] == "no-store"
+        for path in ("/api/answer-map", "/api/answer-map/names"):
+            response = client.get(path)
+            assert response.status_code == 404 and response.headers["cache-control"] == "no-store"
+
+
+def test_every_stroke_has_a_name_and_what_is_close_to_it():
+    laid_out = json.loads(MAP.read_text())
+    named = json.loads((MAP.parent / "answer-map-names.json").read_text())
+    count = len(laid_out["keys"])
+    assert named["k"] == laid_out["keys"] and {len(named[part]) for part in ("t", "u", "m", "n")} == {count}
+    assert all(named["t"]) and all(not url or url.startswith("https://") for url in named["u"]) and set(named["m"]) <= {"0", "1"}
+    for i, near in enumerate(named["n"]):
+        assert len(near) <= 6 and i not in near and len(set(near)) == len(near)
+        assert all(0 <= j < count and laid_out["kinds"][j] != "r" and named["t"][j] != named["t"][i] for j in near)
+
+
+def test_nearest_leaves_out_replies_repeats_and_the_same_work():
+    module = builder()
+    rows = [{"title": "一", "kind": "w"}, {"title": "一", "kind": "v"}, {"title": "二", "kind": "w"},
+            {"title": "二", "kind": "d"}, {"title": "三", "kind": "r"}, {"title": "四", "kind": "w"}, {"title": "五", "kind": "w"}]
+    embedding = [[1, 0], [1, 0], [0.9, 0.1], [0.8, 0.2], [1, 0], [0.1, 0.9], None]
+    near = module.nearest_materials(rows, embedding)
+    assert near[0] == [2, 5]   # not its other copy, not the reply, one of the two titled alike
+    assert near[4] == [0, 2, 5] and near[6] == []

@@ -631,6 +631,36 @@ main {
   pointer-events: none;
 }
 
+/* On a phone: every material in one band, edge to edge, under the count of them in words. */
+.ambient-band {
+  height: 72px;
+  margin: 0 -14px -6px 0;
+}
+
+/* Where 提问 would leave a phone's first screen, one recent question makes room; shorter still, the band does. */
+@media (max-width: 1099px) and (max-height: 699px) {
+  .hero-live > :is(button, i) ~ :is(button, i) {
+    display: none;
+  }
+}
+
+@media (max-width: 1099px) and (max-height: 720px) {
+  .ambient-band {
+    height: 62px;
+    margin-bottom: -8px;
+  }
+
+  .hero-live {
+    margin-top: 10px;
+  }
+}
+
+@media (max-height: 640px) {
+  .ambient-band {
+    display: none;
+  }
+}
+
 .live-map-note {
   font-size: 12.5px;
   line-height: 1.6;
@@ -1968,16 +1998,18 @@ main {
 }
 
 .answer > .answer-map {
-  margin: 26px 0 0;
+  margin: 22px 0 0;
 }
 
+/* The names of what is on it follow at once. */
+.answer-map + .source-titles {
+  margin-top: 0;
+  border-top: 0;
+}
+
+/* Its height is the map's own (answer-map.js fit): it folds and opens. */
 .answer-map-stage {
-  height: clamp(282px, 46vw, 324px);
-}
-
-.answer-map-done .answer-map-stage {
-  height: clamp(236px, 40vw, 276px);
-  margin-top: -10px;
+  overflow: hidden;
 }
 
 .answer-map canvas {
@@ -1989,13 +2021,27 @@ main {
 }
 
 .answer-map figcaption {
+  display: grid;
+  grid-template-rows: 1fr;
   padding: 0 18px 16px;
+  transition: grid-template-rows 0.72s cubic-bezier(0.65, 0, 0.35, 1), padding 0.72s cubic-bezier(0.65, 0, 0.35, 1), opacity 0.3s;
   font-size: 13px;
   line-height: 1.7;
   text-wrap: pretty;   /* no lone character on a caption's last line */
 }
 
-.answer-map figcaption > * + * {
+.answer-map figcaption > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.answer-map figcaption.folded {
+  grid-template-rows: 0fr;
+  padding-bottom: 0;
+  opacity: 0;
+}
+
+.answer-map figcaption > div > * + * {
   margin-top: 6px;
 }
 
@@ -2044,19 +2090,136 @@ main {
   animation: map-pulse 1.6s ease-out infinite;
 }
 
-.answer-map-done {
+.answer-map {
   --map-inset: 18px;
   --map-gold: #ecd098;
 }
 
 .map-top {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
-  padding: 6px var(--map-inset) 0;
-  min-height: 50px;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px var(--map-inset) 0;
+  font-size: 13.5px;
+  color: var(--on-forest-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-top b {
+  font-weight: 600;
+  color: var(--on-forest);
+}
+
+.map-top button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--mint);
+}
+
+.map-top button i {
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.map-top button i.up {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+
+/* What was found, read out while the answer is written. Its line is there from the start. */
+.map-find {
+  overflow: hidden;
+  height: 1.7em;
   font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--on-forest);
+  animation: fade 0.35s var(--ease) both;
+}
+
+.map-find b {
+  margin-right: 9px;
+  font-size: 12.5px;
+  color: var(--mint);
+}
+
+/* What the finger is on. Two lines are kept for the title, so the map under it never moves. */
+.map-reading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 6px var(--map-inset) 0;
+}
+
+.map-reading-text {
+  flex: 1;
+  min-width: 0;
+  height: 72px;
+}
+
+.map-reading small {
+  display: block;
+  font-size: 12px;
+  color: var(--on-forest-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-reading small b {
+  margin-right: 8px;
+  font-weight: 600;
+  color: var(--mint);
+}
+
+.map-reading em {
+  margin-left: 8px;
+  font-style: normal;
+  color: var(--map-gold);
+}
+
+.map-reading :is(a, p) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--on-forest);
+  overflow-wrap: anywhere;
+}
+
+.map-reading a {
+  text-decoration: underline;
+  text-decoration-color: var(--forest-rule);
+  text-underline-offset: 5px;
+}
+
+.map-reading-step {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.map-reading-step button {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--forest-rule);
+  border-radius: 10px;
+  font-size: 20px;
+  line-height: 1;
   color: var(--on-forest);
 }
 
@@ -2177,6 +2340,12 @@ main {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--rule);
+}
+
+.partial-more {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .partial h3 {
@@ -3865,7 +4034,7 @@ main {
     padding: 0 var(--gut) 16px;
   }
 
-  .answer-map-done {
+  .answer-map {
     --map-inset: var(--gut);
   }
 }

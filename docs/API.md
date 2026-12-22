@@ -91,6 +91,8 @@ sources 事件另带 `candidates`：本次可在公开地图上定位的候选�
 
 ## 查看资料与状态
 
+`GET /api/answer-map/names` 返回地图上每道细线是什么（`data/answer-map-names.json`，和布局同一次生成）：`k` 是位置，与布局的 `keys` 同序；`t` 标题，`u` 原文地址，`m` 每份一个字符（1 是需会员），`n` 是意思最近的至多六份的序号（不含社区回复和同名的另一版）。约320KB，压缩后约105KB，读者展开地图时才读；缓存方式和布局一样。
+
 `GET /api/answer-map` 只返回公开材料地图的布局（`data/answer-map.json`，由 `scripts/build_answer_map.py` 从语料和语义索引生成，每次资料更新时重建）：`keys` 是每份材料的位置（同上），同序的 `kinds`、`t`、`r`、`g`、`d` 依次是它的形式、方向（万分之一圈，旧的圆盘画法用）、离中心的距离（千分之一，越远越新，旧画法用）、主题序号和发表日期（距2020-01-01的天数，时间长卷用）；`topics` 是各主题的名字和所占角度，`years` 是最里和最外的年份，`cards` 是判断卡的方向和所依据材料的序号，`release` 是它对应的 Open Context 提交。约75KB，请求带 `Accept-Encoding: gzip` 时约27KB。它对所有人都一样：`Cache-Control: public, max-age=600, s-maxage=3600, stale-while-revalidate=604800`，网络边缘保存一小时，服务睡着时先给旧的，资料更新后一小时内换新。页面不直接连这里：ask.lizheng.ai 的 `/api/answer-map` 和 lizheng.ai 的 `/api/ask-lizheng/answer-map` 都由 lizheng.ai 的函数 `api/ask-lizheng-answer-map.ts` 来取、按同样的设置缓存（直接把请求转给这里时 Vercel 不缓存，2026-10-13 上线时试过）。
 
 

@@ -180,7 +180,7 @@ def answer_approach(intent: str, passages, cards: list[dict]) -> dict:
 
 
 def read_answer_map(path: Path) -> tuple[bytes, bytes] | None:
-    """The answer map's lights as stored and gzipped (scripts/build_answer_map.py); None when there are none."""
+    """A file of the answer map as stored and gzipped (scripts/build_answer_map.py); None when it is not there."""
     try:
         raw = path.read_bytes()
     except OSError:
@@ -203,7 +203,9 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         # The semantic index as the store checked it (server/store.py): no passage is read to start.
         application.state.semantic = await asyncio.to_thread(index.semantic_index)
         # Built with each context update, beside the context it maps.
-        application.state.answer_map = await asyncio.to_thread(read_answer_map, (context_root or ROOT / "data" / "context").parent / "answer-map.json")
+        beside = (context_root or ROOT / "data" / "context").parent
+        application.state.answer_map = await asyncio.to_thread(read_answer_map, beside / "answer-map.json")
+        application.state.answer_map_names = await asyncio.to_thread(read_answer_map, beside / "answer-map-names.json")
         application.state.limiter = RateLimiter(int(os.getenv("ASK_RATE_PER_MINUTE", "12")))
         application.state.slots = asyncio.Semaphore(max(1, min(6, int(os.getenv("ASK_CONCURRENCY", "3")))))
         application.state.originals_slots = asyncio.Semaphore(2)
@@ -282,7 +284,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         # The answer map is public and the same for everyone: the edge keeps it, so the start
         # screen draws it at once even while this service sleeps (see answer_map).
-        if request.url.path.startswith("/api/") and request.url.path != "/api/answer-map":
+        if request.url.path.startswith("/api/") and request.url.path not in ("/api/answer-map", "/api/answer-map/names"):
             response.headers["Cache-Control"] = (
                 "no-store, no-transform"
                 if response.headers.get("content-type", "").startswith("text/event-stream")
@@ -322,7 +324,15 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
         """Every public material's light on the answer map the page draws while it answers. Kept
         an hour at the edge and served stale while this service wakes; a context update shows
         within the hour."""
-        stored = application.state.answer_map
+        return map_file(request, application.state.answer_map)
+
+    @application.get("/api/answer-map/names")
+    async def answer_map_names(request: Request):
+        """What each of those lights is: its title, original and nearest materials, read once a
+        reader opens the map."""
+        return map_file(request, application.state.answer_map_names)
+
+    def map_file(request: Request, stored):
         if stored is None:
             return JSONResponse(status_code=404, content={"message": "暂时没有材料地图。", "code": "unavailable"}, headers={"Cache-Control": "no-store"})
         headers = {"Vary": "Accept-Encoding", "Cache-Control": "public, max-age=600, s-maxage=3600, stale-while-revalidate=604800"}
@@ -600,7 +610,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                         # The padding sends these now: proxies hold small frames, and without it the
                         # materials found here reached readers only with what follows the semantic
                         # search, seconds later (2026-10-15).
-                        yield sse("progress", {"stage": "matching", "message": "正在匹配意思相近的材料，并合并重复出处…"}) + STREAM_HEARTBEAT
+                        yield sse("progress", {"stage": "matching", "message": "正在比对相近的材料…"}) + STREAM_HEARTBEAT
                         while not semantic_task.done():
                             done, _ = await asyncio.wait({semantic_task}, timeout=STREAM_HEARTBEAT_SECONDS)
                             if not done:
@@ -649,7 +659,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                 elif any(p.evidence.get("fact_subject") for p in passages):
                     message = "已找到对应的官方说明，正在核对适用范围…"
                 else:
-                    message = "正在筛选能直接回答问题的原文…"
+                    message = "正在挑能回答的原文…"
                 yield sse("progress", {"stage": "matching", "message": message}) + STREAM_HEARTBEAT
                 try:
                     updates = asyncio.Queue()
@@ -675,7 +685,7 @@ def create_app(context_root: Path | None = None, provider_transport=None, *, quo
                                 return empty_answer()
                             cards = [] if lookup is not None else answer_index.reasoning_bundle(payload.question, payload.context, payload.history, passages, semantic_candidates)
                             await updates.put({"_event": "approach", **answer_approach(payload.intent, shown, cards)})
-                            await updates.put({"stage": "thinking", "message": f"已选出 {len(passages)} 个相关片段，正在根据原文整理回答…"})
+                            await updates.put({"stage": "thinking", "message": f"选出{len(passages)}段原文，正在写…"})
                             diagnostics.stage = "generation"
                             return await generate_answer(application.state.provider, token, current_model, {**answer_request, "reasoning_cards": cards}, passages, on_progress=updates.put, on_partial=partial, deadline=deadline)
                         finally:

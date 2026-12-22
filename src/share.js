@@ -445,7 +445,8 @@ function cardLines(ctx, {question, result, turns = []}, [q, a]) {
   const answer = markdownBlocks(text(result.summary)).map(block => lines(inlineRuns(block.text, new Map()), {size: a, weight: 500, color: C.ink, strong: C.ink}));
   const small = {size: 27, weight: 400, color: C.muted, strong: C.ink2};
   const sources = result.sources || [];
-  const names = sources.slice(0, 3).map(citationTitle);
+  // Their numbers are those on the band over them.
+  const names = sources.slice(0, 3).map(source => `${'①②③④⑤⑥⑦⑧⑨'[Number(source.id.slice(1)) - 1] || ''}${citationTitle(source)}`);
   const notes = [];
   if (sources.length) notes.push(lines([{text: `引用${sources.length}份原文：`, bold: true}, {text: names.join('；') + (sources.length > 3 ? '等' : '')}], small));
   if (turns.length) notes.push(lines([{text: turns.length > 1 ? `接着追问了${turns.length}次：` : '接着追问：', bold: true}, {text: turns.map(turn => turn.question).join('；')}], small));
@@ -464,7 +465,22 @@ function clip(ctx, lines, most) {
   return [...kept.slice(0, -1), [...end, mark]];
 }
 
-function renderCard(ctx, data) {
+// Every material in one band, those this answer draws on lit and numbered: what the page shows over
+// their names. It takes the room a short conclusion leaves, and is left out where there is none.
+const CARD_BAND = 168;
+function drawBand(c, map, result, y) {
+  const {cited, plotted} = citationMap(map, result);
+  if (!plotted.length) return;
+  const art = document.createElement('canvas'), width = 600, scale = W / width;
+  paintAnswerMap(art, map, {live: false, done: true, stage: 'done', candidates: [], cards: [], cited,
+    sources: new Map(plotted.map(source => [source.id, source])), selected: null}, {width, height: CARD_BAND / scale, scale: scale * 1.5, font: SANS, fold: 1});
+  const glow = c.createLinearGradient(0, 0, W, 0);
+  glow.addColorStop(0, '#0b2f1b'); glow.addColorStop(0.62, C.forest); glow.addColorStop(1, '#1a5132');
+  c.fillStyle = glow; c.fillRect(0, y, W, CARD_BAND);
+  c.drawImage(art, 0, y, W, CARD_BAND);
+}
+
+function renderCard(ctx, data, map) {
   const {link, other, after, result, turns = []} = data;
   const room = CARD_H - CARD_HEAD - CARD_FOOT - 72 - 44;
   const noteH = 44, heights = set => {
@@ -502,7 +518,9 @@ function renderCard(ctx, data) {
   if (set.notes.length) {
     // At the foot of the page, over the code they belong with; what room is left is over them.
     y = CARD_H - CARD_FOOT - 44 - (h.notes - 36);
-    c.fillStyle = C.line; c.fillRect(PAD, y, INNER, 2);
+    const banded = map && room - h.title - h.answer - h.notes >= CARD_BAND + 24;
+    if (banded) drawBand(c, map, result, y - CARD_BAND + 2);
+    else { c.fillStyle = C.line; c.fillRect(PAD, y, INNER, 2); }
     y += 26;
     set.notes.forEach((note, i) => { if (i) y += 8; for (const line of note) { drawLine(c, line, PAD, y + noteH / 2, 27); y += noteH; } });
   }
@@ -660,9 +678,9 @@ export async function exportAnswer(kind, data) {
   const ctx = document.createElement('canvas').getContext('2d');
   const read = {...data, result: readerAnswer(data.result), turns: (data.turns || []).map(turn => ({...turn, result: readerAnswer(turn.result)}))};
   const base = `问问立正-${data.question.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 18) || '回答'}`;
-  if (kind === 'card') return {blob: await toBlob(renderCard(ctx, read), 'image/png'), name: `${base}.png`, type: 'image/png'};
   // Without a public layout the citation list still works.
   const map = await loadAnswerMap().catch(() => null);
+  if (kind === 'card') return {blob: await toBlob(renderCard(ctx, read, map), 'image/png'), name: `${base}.png`, type: 'image/png'};
   const rows = layout(ctx, {...read, map, kind});
   if (kind === 'long') return {blob: await toBlob(renderLong(rows), 'image/png'), name: `${base}-长图.png`, type: 'image/png'};
   const pages = renderPages(rows, data.question);

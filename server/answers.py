@@ -246,7 +246,7 @@ async def streamed_completion(client, payload, token, remaining, passages, on_pr
                         if on_start:
                             on_start()
                         if on_progress:
-                            await on_progress({"stage": "drafting", "message": "回答内容已开始返回，正在整理完整段落与出处…"})
+                            await on_progress({"stage": "drafting", "message": "正在写回答…"})
                     started = True
                     if on_partial:
                         # The summary is written first: readers get it when it is complete and
@@ -369,7 +369,7 @@ async def answer_with(client: httpx.AsyncClient, token: str, model: str, request
                     provider_status(response)
                     data = response
             if on_progress:
-                await on_progress({"stage": "checking", "message": "回答已生成，正在核对来源编号和输出格式…"})
+                await on_progress({"stage": "checking", "message": "写完了，正在核对出处…"})
             try:
                 if isinstance(data, httpx.Response):
                     data = data.json()

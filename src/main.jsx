@@ -239,6 +239,9 @@ const sourceKind = url => {
 };
 const trackSource = url => { markUsage('source'); track('Ask Source Click', {surface: SURFACE, kind: sourceKind(url)}); };
 
+// The map (answer-map-panel.jsx): opened to look around, or one of its originals opened from there.
+const trackMap = (action, url) => { track('Ask Map', {surface: SURFACE, action}); if (url) trackSource(url); };
+
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const scrollBehavior = () => (reducedMotion() ? 'auto' : 'smooth');
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -461,29 +464,33 @@ function Summary({onVisible, children}) {
 function Working({message, elapsed, other, onStop, onSelect, onReport, onOther}) {
   const candidates = message.previewSources || [];
   const stale = message.lastActivity && Date.now() - message.lastActivity > 12000;
+  // Said once, at the top: what there is to read already, or what is being done.
+  const status = message.partial && message.progress?.stage === 'drafting'
+    ? message.partial.sections.length ? `写好${message.partial.sections.length}段了，还在写…` : '先看结论，后面还在写…'
+    : message.progress?.message || '正在连接服务…';
   return <section className="working" aria-label="回答进度">
     <div className="working-top">
       <LoaderCircle size={18} className="spin" aria-hidden="true"/>
-      <p role="status">{message.progress?.message || '正在连接服务…'}</p>
+      <p role="status">{status}</p>
       <button type="button" className="ghost-button" onClick={onReport}>{REPORT_COPY.zh.button}</button>
       <button type="button" className="ghost-button" onClick={onStop}>停止</button>
     </div>
-    {/* Something to read meanwhile, where the eyes are while waiting: it opens in 别人在问什么 below. */}
+    {/* The conclusion as soon as it is checked, where the reader already is; the map opens under the
+        question while there is nothing to read, then folds in under the conclusion with the numbers
+        of what it draws on. It is one figure all along: keep it in this place. */}
+    {message.partial && <div className="partial">
+      {message.partial.summary && <Summary onVisible={message.onVisible}><Markdown text={message.partial.summary} sources={message.partial.sources} onSelect={onSelect}/></Summary>}
+    </div>}
+    <AnswerMapPanel message={message} live onSelect={onSelect}/>
+    {message.partial?.sections.length > 0 && <div className="partial partial-more">
+      {message.partial.sections.map((section, index) => <SectionBlock key={index} section={section} sources={message.partial.sources} onSelect={onSelect} personal={!!message.context}/>)}
+    </div>}
+    {/* Something else to read meanwhile: it opens in 别人在问什么 below. */}
     {other && <button type="button" className="working-peek" onClick={() => onOther(other)}>
       <span className="working-peek-label">{DISCOVERY.waiting}</span>
       <span className="working-peek-question">{other.question}</span>
       <span className="working-peek-go" aria-hidden="true">↓</span>
     </button>}
-    {/* The answer as it is written, where the reader already is: under the question, above the map
-        and the materials. The summary is written first and shows as soon as the service has checked
-        it, then each section; placed lower, it was below the first screen and went unread. */}
-    {message.partial && <div className="partial">
-      <h3>正在写的回答</h3>
-      <small>{message.partial.sections.length ? '这些段落的出处编号已经核对，完整回答还在生成。' : '先看结论，分段说明和出处还在写。'}</small>
-      {message.partial.summary && <Summary onVisible={message.onVisible}><Markdown text={message.partial.summary} sources={message.partial.sources} onSelect={onSelect}/></Summary>}
-      {message.partial.sections.map((section, index) => <SectionBlock key={index} section={section} sources={message.partial.sources} onSelect={onSelect} personal={!!message.context}/>)}
-    </div>}
-    <AnswerMapPanel message={message} live onSelect={onSelect}/>
     <p className="working-note">
       <span>{message.model} · 已用{elapsed}秒</span>
       <span>{stale ? '有一会儿没收到新进展了，还在等。' : candidates.length ? '回答还在整理，可以先读找到的材料。' : '找到材料后，会先在这里给你看。'}</span>
@@ -670,12 +677,11 @@ function QuestionCard({card, open, detail, like, share, exporting, feedback, sel
       {answer ? <div className="answer">
         <AnswerTop open={shareTop} onToggle={onShareTop} bar={shareBar}><span>{answer.sources.some(isPaidLesson) ? 'AI整理' : 'AI根据公开材料整理'}</span></AnswerTop>
         <div className="summary"><Markdown text={answer.summary} sources={answer.sources} onSelect={select}/></div>
+        <AnswerMapPanel message={mapMessage} onSelect={select} onEvent={trackMap}
+          selected={selected?.startsWith(`${prefix}:`) ? selected.slice(prefix.length + 1) : null}/>
         <SourceTitles sources={answer.sources}/>
         {answer.sections.map((section, index) => <SectionBlock key={index} section={section} sources={answer.sources} onSelect={select}/>)}
         {answer.limitations && <Limits text={answer.limitations} sources={answer.sources} onSelect={select}/>}
-        {/* Its map, as under an answer here (2026-10-13, the owner: it shows how much stands behind it). */}
-        <AnswerMapPanel message={mapMessage} onSelect={select}
-          selected={selected?.startsWith(`${prefix}:`) ? selected.slice(prefix.length + 1) : null}/>
         {answer.sources.length > 0 && <details className="inline-sources">
           <summary>回到{answer.sources.length}份原文<Chev/></summary>
           <div>{answer.sources.map(source => <SourceCard key={source.id} source={source} prefix={prefix} selected={selected === `${prefix}:${source.id}`}/>)}</div>
@@ -1064,8 +1070,7 @@ function App() {
     return () => query.removeEventListener('change', change);
   }, []);
   useEffect(() => {
-    if (!wideStage) return;
-    for (const card of liveCards) {
+    for (const card of wideStage ? liveCards : liveCards.slice(0, 1)) {
       if (liveRead.current.has(card.public_id)) continue;
       liveRead.current.add(card.public_id);
       void discoveryDetail(card.public_id).then(detail => {
@@ -1081,7 +1086,7 @@ function App() {
     }, 5200);
     return () => clearInterval(timer);
   }, [wideStage, liveCards.length]);
-  const liveDetail = cardDetails[liveCards[liveIndex % Math.max(1, liveCards.length)]?.public_id];
+  const liveDetail = cardDetails[liveCards[(wideStage ? liveIndex : 0) % Math.max(1, liveCards.length)]?.public_id];
   const liveSources = liveDetail && typeof liveDetail === 'object' ? liveDetail.answer.sources : null;
   const pointLive = index => { livePaused.current = true; setLiveIndex(index); };
   // Likes: what this browser liked (kept on this device), and the votes on their way, shown at once.
@@ -2096,6 +2101,7 @@ function App() {
           <h1>{START.title[0]}<br/>{START.title[1]}</h1>
           <p className="intro"><Phrases text={introSource(meta?.counts)}/></p>
           <p className="identity"><Phrases text={START.identity}/></p>
+          {!wideStage && <AmbientMap band sources={liveSources}/>}
           {/* Its lines are there while the questions load, so the question box does not move under a finger. */}
           {!noList && <div className="hero-live">
             <a href="#questions" onClick={toQuestions}>
@@ -2188,6 +2194,7 @@ function App() {
                     ? (m.result === SHARED?.answer ? metrics.sharedVisible : m.onVisible) : undefined}>
                     <Markdown text={m.result.summary} sources={sources} onSelect={select}/>
                   </Summary>
+                  <AnswerMapPanel message={m} selected={sourceTurn === m.id ? selected : null} onSelect={select} onEvent={trackMap}/>
                   <SourceTitles sources={sources}/>
                   {(m.result.sections || []).map((section, i) => <SectionBlock key={i} section={section} sources={sources} onSelect={select} personal={m.shared && m.personal ? 'asker' : !!(m.context || m.personal)}/>)}
                   {m.result.clarifying_questions?.length > 0 && <div className="clarify">
@@ -2195,9 +2202,8 @@ function App() {
                     {m.result.clarifying_questions.map(item => <button type="button" key={item} onClick={() => promptSituation(item, m.question)}>{item}</button>)}
                   </div>}
                   {m.result.limitations && <Limits text={m.result.limitations} sources={sources} onSelect={select}/>}
-                  <AnswerMapPanel message={m} selected={sourceTurn === m.id ? selected : null} onSelect={select}/>
-                  {sources.length > 0 && <details className="inline-sources" open>
-                    <summary>回到{sources.length}份原文<Chev/></summary>
+                  {sources.length > 0 && <details className="inline-sources">
+                    <summary>{sources.length}份原文的片段和说明<Chev/></summary>
                     <div>{sources.map(source => <SourceCard key={source.id} source={source} result={m.result} prefix={`turn-${m.id}`} selected={sourceTurn === m.id && selected === source.id} onOpen={id => { setSelected(id); setSourceTurn(m.id); }}/>)}</div>
                   </details>}
                   {m.result.status === 'answered' && <div id={`share-${m.id}`}>{shareBar(m)}</div>}

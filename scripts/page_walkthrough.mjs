@@ -222,14 +222,17 @@ async function sharedPage(size, name, data, map) {
     await route.fulfill({response, body});
   });
   await page.route('**/api/answer-map', route => route.fulfill({json: map}));
+  await page.route('**/api/answer-map/names', route => route.fulfill({json: strokeNames}));
   await page.goto(url.href);
   await page.waitForSelector('.turn .answer');
   return page;
 }
 const video = n => ({id: `S${n}`, title: `合成视频${n}`, source_type: 'video-transcript', date: `202${n + 2}-02-12`,
   url: `https://www.youtube.com/watch?v=sample0000${n}`});
-const strokes = {keys: [1, 2, 3].map(n => `videos/202${n + 2}0212-sample0000${n}`), g: [0, 0, 0], d: [1138, 1503, 1869],
+const strokes = {keys: [...[1, 2, 3].map(n => `videos/202${n + 2}0212-sample0000${n}`), 'essays/4', 'essays/5'], kinds: 'vvvww', g: [0, 0, 0, 0, 0], d: [1138, 1503, 1869, 700, 1000],
   topics: [{l: '测试'}], cards: [], years: [2020, 2026], radius: [0, 100]};
+const strokeNames = {k: strokes.keys, t: ['合成视频1', '合成视频2', '合成视频3', '合成文章4', '合成文章5'], u: strokes.keys.map((_, i) => `https://example.org/${i}`),
+  m: '00001', n: [[3, 1, 4], [3, 0], [0, 3], [4], [3]]};
 if (offline) {
   const lesson = {id: 'S4', title: 'AI Builders · 3.4｜合成课节', source_type: 'course-lesson',
     url: 'https://www.superlinear.academy/c/ai/sections/123/lessons/456',
@@ -241,9 +244,10 @@ if (offline) {
   await panel.locator('canvas').waitFor({timeout: 5000});
   const seen = await page.evaluate(() => [...document.querySelectorAll('.turn .answer > *')].map(node => node.className || node.id));
   const place = name => seen.findIndex(value => value.includes(name));
-  check('the map comes after the text and before the sources and sharing',
-    place('source-titles') < place('answer-section') && place('answer-section') < place('answer-map') && place('answer-map') < place('inline-sources'), seen);
-  check('the map counts every original and says how many are on it', (await panel.innerText()).includes('引用了 4 份资料') && (await panel.innerText()).includes('图中 3 份'));
+  check('the map is a band between the conclusion and the names it numbers',
+    place('answer-map') < place('source-titles') && place('source-titles') < place('answer-section') && place('answer-section') < place('inline-sources'), seen);
+  check('the band counts the originals on it, and lessons beside them', (await panel.innerText()).includes('3 份') && (await panel.innerText()).includes('另有 1 节课')
+    && (await panel.boundingBox()).height < 150, await panel.innerText());
   const row = page.locator('.source-titles a').last();
   check('a paid lesson is named under the conclusion with its number, access and lesson link',
     await row.getAttribute('href') === lesson.url && await row.locator('b').innerText() === '4' && (await row.innerText()).includes('付费课程')
@@ -254,15 +258,44 @@ if (offline) {
   await panel.scrollIntoViewIfNeeded();
   await page.waitForTimeout(1500);
   const box = await panel.locator('canvas').boundingBox();
-  let mapped = false;
-  for (let y = box.y + 6; y < box.y + box.height && !mapped; y += 9) for (let x = box.x + 6; x < box.x + box.width && !mapped; x += 12) {
-    await page.mouse.move(x, y);
-    if (await panel.locator('canvas').evaluate(node => node.style.cursor) !== 'pointer') continue;
-    await page.mouse.click(x, y);
-    mapped = await page.locator('.source-pop').count() === 1;
-  }
+  // Where a number is: the first run of its flat colour over the band. Anywhere else on it opens the map.
+  const number = await panel.locator('canvas').evaluate(node => {
+    const scale = node.width / node.getBoundingClientRect().width, y = Math.round(9 * scale);
+    const {data} = node.getContext('2d').getImageData(0, y, node.width, 1);
+    for (let x = 0, run = 0; x < node.width; x++) {
+      const same = x > 0 && data[x * 4 + 3] === 255 && [0, 1, 2].every(c => data[x * 4 + c] === data[x * 4 - 4 + c]);
+      run = same ? run + 1 : 0;
+      if (run >= 3 * scale) return {x: x / scale, y: 9};
+    }
+    return null;
+  });
+  if (number) await page.touchscreen.tap(box.x + number.x, box.y + number.y);
+  await page.waitForTimeout(200);
+  const mapped = await page.locator('.source-pop').count() === 1;
   check('a number on the map opens the original in place, as in the text', mapped && await page.context().pages().length === 1);
   await page.keyboard.press('Escape');
+  // Opened, it names what is close to the answer, then any stroke a finger passes; closed, it is the band again.
+  const toggle = panel.locator('.map-top button');
+  await toggle.click();
+  await panel.locator('.map-reading a').waitFor();
+  const suggested = await panel.locator('.map-reading').innerText();
+  check('opened, the map names something close to these originals that is not one of them',
+    suggested.includes('相近 1/2') && suggested.includes('合成文章4'), suggested);
+  await page.waitForTimeout(1600);
+  await panel.locator('.map-reading-step button').last().click();
+  check('the arrows go through what is close', (await panel.locator('.map-reading').innerText()).includes('合成文章5'));
+  const field = await panel.locator('canvas').boundingBox();
+  const finger = await page.context().newCDPSession(page);
+  const touch = (type, x, y) => finger.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
+  const lane = field.y + field.height / 2, before = await panel.locator('.map-reading').innerText(), top = await page.evaluate(() => scrollY);
+  await touch('touchStart', field.x + 110, lane);
+  for (let x = 114; x < 170; x += 6) await touch('touchMove', field.x + x, lane);
+  await touch('touchEnd');
+  check('a finger along the map names the strokes it passes, and the page stays', await panel.locator('.map-reading').innerText() !== before
+    && await page.evaluate(() => scrollY) === top);
+  await toggle.click();
+  await page.waitForTimeout(1000);
+  check('closed, it is the band again', (await panel.boundingBox()).height < 150 && !await panel.locator('.map-reading').count());
   const exported = await page.evaluate(async () => {
     const {exportAnswer} = await import('/src/share.js');
     const {question, answer} = JSON.parse(document.getElementById('ask-shared').textContent);
@@ -275,10 +308,11 @@ if (offline) {
   check('lesson pages: no page errors', page.errors.length === 0, page.errors);
   await page.context().close();
 
-  // One or two originals: named, no map; and with no map to be had, nothing is missing.
+  // One original on it is enough: where in the years it is from.
   const two = await sharedPage(SIZES.phone, 'rig-two', {question: '测试引用', answer: {...answer, sources: [video(1), lesson]}}, strokes);
-  await two.waitForTimeout(800);
-  check('one or two originals show no map', !await two.locator('.answer-map').count() && await two.locator('.source-titles a').count() === 2);
+  await two.locator('.answer-map-done canvas').waitFor();
+  check('one original and a lesson still show where in the years they are', (await two.locator('.answer-map-done').innerText()).includes('1 份')
+    && await two.locator('.source-titles a').count() === 2);
   await two.context().close();
 
   // Two questions: the sources beside them are those of the one being read, and what is saved is both.

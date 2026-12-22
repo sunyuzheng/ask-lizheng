@@ -43,6 +43,7 @@ CONTEXT = ROOT / "data" / "context"
 SEMANTIC = ROOT / "data" / "semantic"
 TOPICS = ROOT / "config" / "answer-map-topics.json"
 OUTPUT = ROOT / "data" / "answer-map.json"
+NAMES = ROOT / "data" / "answer-map-names.json"
 
 # What a light is, by the folder it lives in. English versions repeat their originals and are
 # matched to them by link in the page, so they get no light of their own.
@@ -80,6 +81,35 @@ def days(value: str) -> int:
     if not match:
         return -1
     return max(0, date(*map(int, match.groups())).toordinal() - date(FIRST_YEAR, 1, 1).toordinal())
+
+
+def nearest_materials(rows: list[dict], embedding: list, count: int = 6) -> list[list[int]]:
+    """For each material, those closest to it in meaning: what to read next once an answer has led to
+    it. Replies are left out (they need their thread), and so is the same work under another key."""
+    readable = [i for i, row in enumerate(rows) if embedding[i] is not None and row["kind"] != "r"]
+    found = []
+    for i, row in enumerate(rows):
+        if embedding[i] is None:
+            found.append([])
+            continue
+        scored = sorted(((dot(embedding[i], embedding[j]), -j) for j in readable
+                         if j != i and rows[j]["title"] != row["title"]), reverse=True)
+        chosen, titles = [], set()
+        for _, j in scored:
+            if rows[-j]["title"] not in titles:
+                titles.add(rows[-j]["title"])
+                chosen.append(-j)
+            if len(chosen) == count:
+                break
+        found.append(chosen)
+    return found
+
+
+def names(rows: list[dict], near: list[list[int]]) -> dict:
+    """Every stroke's title, original and nearest materials: a file of its own, read only when someone opens the map to
+    look around. It carries the keys, because the map and it are cached apart and may be a release apart."""
+    return {"v": 1, "k": [row["key"] for row in rows], "t": [row["title"] for row in rows], "u": [row["url"] for row in rows],
+            "m": "".join("1" if row["members"] else "0" for row in rows), "n": near}
 
 
 def dot(a, b) -> float:
@@ -129,7 +159,9 @@ def load_materials() -> list[dict]:
         published = doc.original_published_at or doc.published_at
         moment = when(published)
         row = materials.setdefault(key, {"key": key, "path": doc.path, "kind": KINDS[parts[1]], "title": doc.title, "when": moment,
-                                         "days": days(published), "text": ""})
+                                         "days": days(published), "text": "",
+                                         "url": re.sub(r"[?&]t=\d+s?$", "", doc.source_url or ""),
+                                         "members": doc.source_visibility == "members-only"})
         row["text"] += "\n" + (doc.text or "")
         if math.isnan(row["when"]) and not math.isnan(moment):
             row["when"] = moment
@@ -290,6 +322,7 @@ def main() -> None:
         "cards": [{"id": c["id"], "title": c["title"], "t": round(c["t"] * 10000), "src": c["src"]} for c in cards],
     }
     OUTPUT.write_text(json.dumps(output, ensure_ascii=False, separators=(",", ":")) + "\n")
+    NAMES.write_text(json.dumps(names(rows, nearest_materials(rows, embedding)), ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"{OUTPUT.relative_to(ROOT)}: {len(rows)} materials, {len(cards)} cards, {OUTPUT.stat().st_size // 1024} KB")
     for i in early:
         print(f"  early AI -> {topics[topic_of[i]]['label']}: {rows[i]['title'][:48]}")
