@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {discoveryDetail} from '../src/discovery.js';
-import {sourceAttributionLabel} from '../src/source-attribution.js';
+import {shownSpeakers, sourceAttributionLabel, sourceCredit, withoutExcerpt} from '../src/source-attribution.js';
 import {editionLinks, sourceCopyText, sourceReason, sourceTypeLabel} from '../src/source-access.js';
 
 const synthetic = {
@@ -85,4 +85,29 @@ test('legacy mixed classification retains unresolved label without inventing a s
   assert.equal(sourceAttributionLabel(actual), '多人发言 · 说话人待核');
   assert.ok(sourceCopyText(actual).includes('多人发言 · 说话人待核'));
   assert.equal(sourceAttributionLabel({source_type:'community-post'}), '');
+});
+
+const talk = (...turns) => ({...synthetic, speaker_id: 'unknown', speaker_name: '', author: '说话人待核', attribution_note: '',
+  excerpt: turns.map(([name, basis, text], i) => `00:00:0${i} ${name}（${basis}；${basis === '未确认' ? '未分类' : '陈述'}）：${text}`).join(' ')});
+test('a conversation names whoever its excerpt attributes, as the owner decided 2026-12-21', () => {
+  const one = talk(['合成主持', '来源文字归属已核对', '这一段都是同一个人在讲。']);
+  assert.equal(sourceAttributionLabel(one), '发言：合成主持');
+  assert.ok(sourceCopyText(one).includes('发言：合成主持'));
+  assert.equal(sourceCredit(one), '');
+  const two = talk(['合成主持', '声纹自动比对', '你怎么看这件事？'], ['合成嘉宾 Guest', '声纹自动比对', '我觉得先做起来。'], ['合成主持', '声纹自动比对', '好。']);
+  assert.equal(sourceAttributionLabel(two), '发言：合成主持、合成嘉宾 Guest');
+});
+test('a short unconfirmed line leaves the names; mostly unconfirmed says so; nothing attributed names nobody', () => {
+  assert.equal(sourceAttributionLabel(talk(['合成主持', '声纹自动比对', '先把条件讲清楚再下判断。'], ['说话人待定', '未确认', '对'])), '发言：合成主持');
+  assert.equal(sourceAttributionLabel(talk(['合成主持', '声纹自动比对', '好'], ['说话人待定', '未确认', '这一长段没有人确认过是谁说的。'])), '发言：合成主持；多处待核');
+  assert.equal(sourceAttributionLabel(talk(['说话人待定', '未确认', '不知道是谁说的。'])), '说话人待核');
+  assert.deepEqual(shownSpeakers({excerpt: '没有逐句标注的一段文字（陈述）：不算。'}), {names: [], gap: false});
+});
+test('a page without excerpts keeps who spoke in them', () => {
+  const mixed = talk(['合成老师（Synthetic Xu）', '声纹自动比对', '好'], ['说话人待定', '未确认', '这一长段没有人确认过是谁说的。']);
+  const bare = withoutExcerpt(mixed);
+  assert.equal('excerpt' in bare, false);
+  assert.equal(sourceAttributionLabel(bare), sourceAttributionLabel(mixed));
+  assert.equal(sourceAttributionLabel(bare), '发言：合成老师（Synthetic Xu）；多处待核');
+  assert.deepEqual(withoutExcerpt({id: 'S1', excerpt: 'x', speaker_id: 'yuzheng', speaker_name: '立正'}), {id: 'S1', speaker_id: 'yuzheng', speaker_name: '立正'});
 });

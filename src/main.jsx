@@ -16,7 +16,7 @@ import playLogo from './badges/google-play-logo.png';
 import {answerService, PUBLIC_QA, publicQaCopy} from './public-qa.js';
 import {REPORT_COPY, REPORT_TEXT_MAX, reportCopy, reportPayload, sendReport} from './report.js';
 import {editionLinks, isMembersOnly, isPaidLesson, memberJoinUrl, memberVideoUrl, readerAnswer, sourceAccessNote, sourceCopyText, sourceReason, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
-import {sourceAttributionLabel} from './source-attribution.js';
+import {sourceAttributionLabel, sourceCredit} from './source-attribution.js';
 import {additionalCitations, citationTitle} from './citation-map.js';
 import {AmbientMap, AnswerMapPanel} from './answer-map-panel.jsx';
 import {afterPartial, afterProgress} from './answer-draft.js';
@@ -311,7 +311,7 @@ function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
       {/* A shared answer's page carries no excerpts (pages search engines read never do): its note only. */}
       <summary>{source.excerpt ? '看片段' : '看说明'}<Chev/>{source.excerpt && <span className="excerpt-preview" aria-hidden="true">{source.excerpt}</span>}</summary>
       {source.excerpt && <p className="excerpt">{source.excerpt}</p>}
-      <p className="attribution">{[source.author, source.attribution_note].filter(Boolean).join(' · ')}</p>
+      <p className="attribution">{sourceCredit(source)}</p>
       {transcriptQualityNote(source) && <p className="source-quality-note">{transcriptQualityNote(source)}</p>}
       {source.public_copy_url && !(isMembersOnly(source) && source.text_access === 'public') && <a className="public-copy" href={source.public_copy_url} target="_blank" rel="noreferrer">阅读公开资料副本<Ext/></a>}
     </details>}
