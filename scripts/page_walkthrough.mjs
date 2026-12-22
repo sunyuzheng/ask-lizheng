@@ -118,16 +118,37 @@ for (const [device, size] of Object.entries(SIZES)) {
   const done = await page.evaluate(() => ({draft: !!document.querySelector('.partial'), summary: document.querySelector('.turn .answer .summary')?.textContent.trim()}));
   check(`${device}: the final answer takes the draft's place`, !done.draft && done.summary === first.text, done);
   if (offline) {
-    await page.locator('.turn .summary .cite').first().click();
-    const source = page.locator(device === 'desktop' ? '.rail .source.selected' : '.turn .inline-sources .source.selected');
+    const cite = page.locator('.turn .summary .cite').first();
+    const chip = await cite.boundingBox();
+    check(`${device}: a number in the text is big enough to see and press`, chip.width >= 18 && chip.height >= 18, chip);
+    const rows = page.locator('.turn .source-titles > a');
+    const row = await rows.first().boundingBox();
+    check(`${device}: the originals are named right under the conclusion, each a link`,
+      await rows.count() > 0 && /^https:/.test(await rows.first().getAttribute('href')) && row.height >= 44
+      && await page.evaluate(() => document.querySelector('.turn .answer .summary').nextElementSibling.matches('.source-titles')), row);
+    const before = await page.evaluate(() => scrollY);
+    await cite.click();
+    const source = page.locator('.source-pop');
+    await source.waitFor();
+    const pop = await source.boundingBox(), at = await cite.boundingBox();
+    check(`${device}: a number opens its original in place, on screen, and the page does not move`,
+      await page.evaluate(() => scrollY) === before && pop.x >= 0 && pop.x + pop.width <= size.width && Math.abs(pop.y - (at.y + at.height)) < 24, {pop, at, before});
+    await page.waitForTimeout(1200);
+    check(`${device}: the card stays while the page re-renders`, await source.isVisible());
+    await source.locator('details summary').click();
     await source.locator('.excerpt').waitFor({state: 'visible'});
     check(`${device}: the final citation opens its evidence with only that source’s alternate edition`,
       !await page.locator('.candidates').count() && (await source.locator('.source-editions a').getAttribute('href')) === 'https://example.org/alternate'
       && await page.locator('.turn .inline-sources .source-editions').count() === 1 && (await source.innerText()).includes('先核对条件')
       && !(await page.locator('.turn .inline-sources').textContent()).includes('可回到原文核对这部分判断'));
-    check(`${device}: editions stay out of browser history`, await page.evaluate(() => !localStorage.getItem('ask-history-v1')?.includes('alternate')));
-    await page.waitForTimeout(700);
     await shot(page, `${device}-8-evidence`);
+    await page.keyboard.press('Escape');
+    check(`${device}: Escape closes it`, !await source.count());
+    await page.locator('.turn .share-top').click();
+    check(`${device}: 分享 at the top of the answer opens the share bar there`,
+      await page.locator('.share-top-panel').getByRole('button', {name: '保存图片'}).isVisible());
+    await page.locator('.turn .share-top').click();
+    check(`${device}: editions stay out of browser history`, await page.evaluate(() => !localStorage.getItem('ask-history-v1')?.includes('alternate')));
   }
   check(`${device}, summary first: no page errors`, page.errors.length === 0, page.errors);
   await page.context().close();
@@ -189,60 +210,95 @@ for (const [device, size] of Object.entries(SIZES)) {
   await page.context().close();
 }
 
-// A shared answer can cite both a public stroke and a lesson which is
-// deliberately absent from the public index. Use synthetic data only.
-if (offline) {
-  const page = await open(SIZES.phone);
-  const lesson = {id: 'S4', title: 'AI Builders · 3.4｜合成课节', source_type: 'course-lesson',
-    url: 'https://www.superlinear.academy/c/ai/sections/123/lessons/456',
-    source_visibility: 'members-only', membership_platform: 'circle', text_access: 'excerpt-only'};
-  const video = {id: 'S1', title: '合成视频', source_type: 'video-transcript', date: '2025-02-12',
-    url: 'https://www.youtube.com/watch?v=sample00001'};
-  const url = new URL('/s/2026-01-01/rig-lessons', URL_);
-  const answer = {status: 'answered', summary: '测试摘要', sources: [video, lesson],
-    sections: [{heading: '测试', body: '测试视频[S1]', source_ids: ['S1', 'S4']}]};
-  const data = {url: 'https://ask.lizheng.ai' + url.pathname, question: '测试引用', answer};
+// Synthetic shared pages: a lesson, which has no place on the map, beside public originals; and a
+// conversation of two questions.
+async function sharedPage(size, name, data, map) {
+  const page = await open(size);
+  const url = new URL(`/s/2026-01-01/${name}`, URL_);
   await page.route(url.href, async route => {
     const response = await route.fetch();
     const body = (await response.text()).replace(/(<script id="ask-shared"[^>]*>)[\s\S]*?<\/script>/,
-      (_, start) => start + JSON.stringify(data) + '</script>');
+      (_, start) => start + JSON.stringify({url: 'https://ask.lizheng.ai' + url.pathname, ...data}) + '</script>');
     await route.fulfill({response, body});
   });
-  await page.route('**/api/answer-map', route => route.fulfill({json: {keys: ['videos/20250212-sample00001'],
-    g: [0], d: [1869], topics: [{l: '测试'}], cards: [], years: [2020, 2026], radius: [0, 100]}}));
+  await page.route('**/api/answer-map', route => route.fulfill({json: map}));
   await page.goto(url.href);
+  await page.waitForSelector('.turn .answer');
+  return page;
+}
+const video = n => ({id: `S${n}`, title: `合成视频${n}`, source_type: 'video-transcript', date: `202${n + 2}-02-12`,
+  url: `https://www.youtube.com/watch?v=sample0000${n}`});
+const strokes = {keys: [1, 2, 3].map(n => `videos/202${n + 2}0212-sample0000${n}`), g: [0, 0, 0], d: [1138, 1503, 1869],
+  topics: [{l: '测试'}], cards: [], years: [2020, 2026], radius: [0, 100]};
+if (offline) {
+  const lesson = {id: 'S4', title: 'AI Builders · 3.4｜合成课节', source_type: 'course-lesson',
+    url: 'https://www.superlinear.academy/c/ai/sections/123/lessons/456',
+    source_visibility: 'members-only', membership_platform: 'circle', text_access: 'excerpt-only'};
+  const answer = {status: 'answered', summary: '测试摘要[S1]', sources: [video(1), video(2), video(3), lesson],
+    sections: [{heading: '测试', body: '测试视频[S1]', source_ids: ['S1', 'S4']}]};
+  const page = await sharedPage(SIZES.phone, 'rig-lessons', {question: '测试引用', answer}, strokes);
   const panel = page.locator('.turn .answer-map-done');
-  const link = panel.locator('.map-lesson a');
   await panel.locator('canvas').waitFor({timeout: 5000});
-  check('shared map keeps paid title, access and original number alongside a public stroke',
-    (await panel.innerText()).includes('引用了 2 份资料') && (await panel.innerText()).includes('已购课可读')
-    && await link.getAttribute('href') === lesson.url && await link.locator('b').innerText() === '4'
-    && (await link.boundingBox()).height >= 44 && !await panel.locator('.excerpt,.public-copy').count());
-  check('a section keeps the extra citation when one source is already marked inline',
-    await page.locator('.turn .section-sources button').allTextContents().then(ids => ids.join() === '4'));
-  await panel.getByRole('button', {name: '看标题'}).tap();
-  check('titles make both sources reachable without hitting canvas markers',
-    await panel.locator('a').count() === 2 && await panel.locator('.map-other a').getAttribute('href') === video.url);
-  await panel.getByRole('button', {name: '看时间线'}).tap();
-  check('returning to the timeline restores the canvas', await panel.locator('canvas').isVisible());
-  const lessonLinks = await page.evaluate(async () => {
+  const seen = await page.evaluate(() => [...document.querySelectorAll('.turn .answer > *')].map(node => node.className || node.id));
+  const place = name => seen.findIndex(value => value.includes(name));
+  check('the map comes after the text and before the sources and sharing',
+    place('source-titles') < place('answer-section') && place('answer-section') < place('answer-map') && place('answer-map') < place('inline-sources'), seen);
+  check('the map counts every original and says how many are on it', (await panel.innerText()).includes('引用了 4 份资料') && (await panel.innerText()).includes('图中 3 份'));
+  const row = page.locator('.source-titles a').last();
+  check('a paid lesson is named under the conclusion with its number, access and lesson link',
+    await row.getAttribute('href') === lesson.url && await row.locator('b').innerText() === '4' && (await row.innerText()).includes('付费课程')
+    && (await row.boundingBox()).height >= 44);
+  check('a section ends with the names of all it draws on, those marked inline first',
+    await page.locator('.turn .section-sources b').allTextContents().then(ids => ids.join() === '1,4'));
+  // A number on the map opens the same card as one in the text.
+  await panel.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1500);
+  const box = await panel.locator('canvas').boundingBox();
+  let mapped = false;
+  for (let y = box.y + 6; y < box.y + box.height && !mapped; y += 9) for (let x = box.x + 6; x < box.x + box.width && !mapped; x += 12) {
+    await page.mouse.move(x, y);
+    if (await panel.locator('canvas').evaluate(node => node.style.cursor) !== 'pointer') continue;
+    await page.mouse.click(x, y);
+    mapped = await page.locator('.source-pop').count() === 1;
+  }
+  check('a number on the map opens the original in place, as in the text', mapped && await page.context().pages().length === 1);
+  await page.keyboard.press('Escape');
+  const exported = await page.evaluate(async () => {
     const {exportAnswer} = await import('/src/share.js');
     const {question, answer} = JSON.parse(document.getElementById('ask-shared').textContent);
-    const {blob} = await exportAnswer('pdf', {question, result: answer, date: new Date(), other: true});
-    return (await blob.text()).split(answer.sources[1].url).length - 1;
+    const data = {question, result: answer, date: new Date('2026-01-02T12:00:00'), other: true};
+    const {blob} = await exportAnswer('pdf', data);
+    const card = await createImageBitmap((await exportAnswer('card', {...data, question: '很长的问题'.repeat(30), result: {...answer, summary: '很长的结论。'.repeat(80)}})).blob);
+    return {lesson: (await blob.text()).split(answer.sources[3].url).length - 1, card: card.width / card.height};
   });
-  check('PDF links the lesson in both the map and source card', lessonLinks === 2);
-  await page.route('**/api/answer-map', route => route.abort());
-  await page.reload();
-  await link.waitFor();
-  check('map fetch failure leaves all titles accessible', await panel.locator('a').count() === 2 && !await panel.locator('canvas').count());
-  answer.sources = [lesson];
-  await page.reload();
-  await link.waitFor();
-  check('lesson-only answers have a numbered link without a blank chart or member label',
-    !await panel.locator('canvas').count() && await link.locator('b').innerText() === '4' && !(await panel.innerText()).includes('会员'));
+  check('the PDF links the lesson; the picture is one 3:4 screen however long the answer', exported.lesson === 1 && exported.card === 0.75, exported);
   check('lesson pages: no page errors', page.errors.length === 0, page.errors);
   await page.context().close();
+
+  // One or two originals: named, no map; and with no map to be had, nothing is missing.
+  const two = await sharedPage(SIZES.phone, 'rig-two', {question: '测试引用', answer: {...answer, sources: [video(1), lesson]}}, strokes);
+  await two.waitForTimeout(800);
+  check('one or two originals show no map', !await two.locator('.answer-map').count() && await two.locator('.source-titles a').count() === 2);
+  await two.context().close();
+
+  // Two questions: the sources beside them are those of the one being read, and what is saved is both.
+  const long = n => Array.from({length: 6}, (_, i) => ({heading: `要点${i}`, body: '测试正文。'.repeat(60) + `[S${n}]`, source_ids: [`S${n}`]}));
+  const talk = await sharedPage(SIZES.desktop, 'rig-talk', {question: '第一个问题', created_at: '2026-01-02T12:00:00Z',
+    answer: {status: 'answered', summary: '第一个结论[S1]', sources: [video(1)], sections: long(1)},
+    turns: [{question: '第二个问题', created_at: '2026-01-02T12:05:00Z', answer: {status: 'answered', summary: '第二个结论[S2]', sources: [video(2)], sections: long(2)}}]}, strokes);
+  await talk.waitForTimeout(500);
+  const rail = async () => (await talk.locator('.rail .source-title').allInnerTexts()).join();
+  const atFirst = await rail();
+  await talk.locator('#turn-2').evaluate(node => node.scrollIntoView());
+  await talk.waitForTimeout(500);
+  const atSecond = await rail();
+  await talk.evaluate(() => scrollTo(0, 0));
+  await talk.waitForTimeout(500);
+  check('the sources beside a conversation follow the question being read',
+    atFirst.includes('合成视频1') && atSecond.includes('合成视频2') && (await rail()).includes('合成视频1'), {atFirst, atSecond});
+  check('a conversation can be shared from its first answer', await talk.locator('#turn-1 .share-top').count() === 1);
+  check('two questions: no page errors', talk.errors.length === 0, talk.errors);
+  await talk.context().close();
 }
 
 await browser.close();

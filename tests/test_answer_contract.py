@@ -30,6 +30,16 @@ def test_complete_example_validates_and_all_judged_outcomes_have_one_rubric():
     assert set(answers.strict_schema()["required"]) == set(answer.model_dump())
 
 
+def test_what_the_policy_tells_readers_to_open_is_on_the_page():
+    """It says titles stand under the summary and that the page ends with the way to the public library.
+    The words must be the page's own, or an answer sends the reader to something that is not there."""
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[1] / "src/main.jsx").read_text()
+    assert "标题排在 summary 下面" in contract.system_prompt()
+    assert page.count("<SourceTitles ") >= 2
+    assert "在 GitHub 查看公开资料" in contract.system_prompt() and ">在 GitHub 查看公开资料<" in page
+
+
 def test_public_engine_identity_matches_the_offline_evaluation_code_hash():
     from pathlib import Path
     from scripts.evidence_eval import implementation_hash

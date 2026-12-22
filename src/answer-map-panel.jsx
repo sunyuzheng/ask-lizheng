@@ -1,8 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {BookOpen, List} from 'lucide-react';
-import {AnswerMap, loadAnswerMap, membersOnly, openableUrl, sourceItem} from './answer-map.js';
-import {citationMap, citationTitle} from './citation-map.js';
-import {sourceTypeLabel} from './source-access.js';
+import {AnswerMap, loadAnswerMap, membersOnly, sourceItem} from './answer-map.js';
+import {citationMap, MAP_MIN} from './citation-map.js';
 
 /**
  * What the stream has shown so far, in the map's terms: every candidate the answer may draw on,
@@ -28,46 +26,25 @@ export function answerMapState(map, message, live, selected = null, layout = cit
   };
 }
 
-// Real links give every citation a full touch target, including ones with no public stroke.
-function CitationRows({rows, lesson = false, selected, onOpen, onSelect}) {
-  if (!rows.length) return null;
-  return <div className={lesson ? 'map-lesson' : 'map-other'}>
-    {lesson && <div className="map-course">
-      <BookOpen size={16} aria-hidden="true"/> AI Builders 教材 <span>已购课可读</span>
-    </div>}
-    {rows.map(source => {
-      const url = openableUrl(source.url);
-      const label = <><b aria-hidden="true">{source.id.slice(1)}</b>
-        <span>{!lesson && <small>{sourceTypeLabel(source)}</small>}{citationTitle(source)}</span>
-        {url && <span className="ext" aria-hidden="true">↗</span>}</>;
-      const props = {className: `map-link${membersOnly(source) ? ' member' : ''}`,
-        'aria-current': selected === source.id || undefined,
-        'aria-label': `出处${source.id.slice(1)}，${sourceTypeLabel(source)}，${citationTitle(source)}`};
-      if (!url) return <button key={source.id} {...props} type="button" onClick={() => onSelect?.(source.id)}>{label}</button>;
-      return <a key={source.id} {...props} href={url} target="_blank" rel="noopener noreferrer"
-        onClick={() => { onSelect?.(source.id, {fromMap: true}); onOpen?.(source); }}>{label}</a>;
-    })}
-  </div>;
-}
-
 /**
  * The answer map with what it means: steps while the answer is found, then what the answer
  * used. `live` while the stream runs; afterwards the cited sources keep their numbers, and a
- * number, like a citation in the text, opens its source. `selected` is the source open beside
- * the answer, whichever way it was opened; its light is marked.
+ * number opens the same card as a citation in the text. `selected` is the source opened last,
+ * whichever way; its light is marked.
+ *
+ * Under a finished answer it comes after the text, and only when it has something to show
+ * (2026-12-22, the owner: 往后放): with one or two originals on it, their names under the
+ * conclusion say as much in less room.
  */
-export function AnswerMapPanel({message, live = false, selected = null, onSelect, onOpen}) {
+export function AnswerMapPanel({message, live = false, selected = null, onSelect}) {
   const canvas = useRef(null);
   const view = useRef(null);
   const select = useRef(onSelect);
   select.current = onSelect;
-  const opened = useRef(onOpen);
-  opened.current = onOpen;
   const [map, setMap] = useState(null);
   const [failed, setFailed] = useState(false);
-  const [list, setList] = useState(false);
   const layout = useMemo(() => citationMap(map, message.result), [map, message.result]);
-  const showMap = live || (!list && layout.cited.length > 0);
+  const showMap = live || layout.plotted.length >= MAP_MIN;
   const other = !!(message.shared || message.public);
 
   useEffect(() => {
@@ -81,7 +58,7 @@ export function AnswerMapPanel({message, live = false, selected = null, onSelect
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     // The question at the timeline's right end: the reader's own, or someone else's (a shared or a public answer).
     const words = {question: other ? '这个问题' : '你的问题'};
-    view.current = new AnswerMap(canvas.current, map, {onSelect: (id, options) => select.current?.(id, options), onOpen: source => opened.current?.(source), reduce, words});
+    view.current = new AnswerMap(canvas.current, map, {onSelect: (id, options) => select.current?.(id, options), reduce, words});
     return () => { view.current?.destroy(); view.current = null; };
   }, [map, showMap, other]);
 
@@ -96,28 +73,17 @@ export function AnswerMapPanel({message, live = false, selected = null, onSelect
   if (live && failed) return <div className="answer-map-fallback">{steps}</div>;
   const found = message.mapCandidates?.length || message.previewSources?.length || 0;
   const cards = state?.cards || [];
-  const {sources, plotted, unplaced, lessons, span, label} = layout;
-  const rows = list ? sources.filter(source => !lessons.includes(source)) : unplaced;
-  const links = {onOpen, onSelect, selected};
-  if (!live && !sources.length) return null;
+  const {plotted, span, label} = layout;
+  if (!showMap) return null;
   return <figure className={`answer-map ${live ? 'answer-map-live' : 'answer-map-done'}`}>
-    {!live && <div className="map-top">
-      <strong>{label}</strong>
-      {!!plotted.length && <button type="button" onClick={() => setList(value => !value)}>
-        {list ? '看时间线' : <><List size={16} aria-hidden="true"/>看标题</>}
-      </button>}
-    </div>}
-    {showMap && <div className="answer-map-stage">
+    {!live && <div className="map-top"><strong>{label}</strong></div>}
+    <div className="answer-map-stage">
       <canvas ref={canvas} aria-hidden="true"/>
-    </div>}
+    </div>
     <figcaption>
-      {live ? steps : <>
-        {showMap && <p className="answer-map-legend">图中 {plotted.length} 份{span && ` · ${span}`}　点编号看原文
-          {plotted.some(membersOnly) && <span className="answer-map-member">图中金色编号需会员</span>}
-        </p>}
-        <CitationRows rows={rows} {...links}/>
-        <CitationRows rows={lessons} lesson {...links}/>
-      </>}
+      {live ? steps : <p className="answer-map-legend">图中 {plotted.length} 份{span && ` · ${span}`}　点编号看是哪份原文
+        {plotted.some(membersOnly) && <span className="answer-map-member">图中金色编号需会员</span>}
+      </p>}
       {live && (found > 0 || cards.length > 0) && <p className="answer-map-counts">
         {found > 0 && <span>{found}份候选材料</span>}
         {cards.map(card => <span key={card.id} className="answer-map-card"><i aria-hidden="true"/>判断卡：{card.title}</span>)}

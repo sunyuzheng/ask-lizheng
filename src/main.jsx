@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
-import {LoaderCircle, X} from 'lucide-react';
+import {LoaderCircle, Share, X} from 'lucide-react';
 import './style.css';
 import {askLoginHere, beginAskLogin, finishAskLogin, logoutAsk, readAskAccount, takeAskDraft} from './account-client.js';
 import {askedAgo, discoveryDetail, discoveryLink, discoveryLists, discoveryPage, discoveryView, glanceCards, likeState, readLikes, rememberLike, voteDiscovery} from './discovery.js';
@@ -18,7 +18,8 @@ import {answerService, PUBLIC_QA, publicQaCopy} from './public-qa.js';
 import {REPORT_COPY, REPORT_TEXT_MAX, reportCopy, reportPayload, sendReport} from './report.js';
 import {editionLinks, isMembersOnly, isPaidLesson, memberJoinUrl, memberVideoUrl, readerAnswer, sourceAccessNote, sourceCopyText, sourceReason, sourceTypeLabel, transcriptQualityNote} from './source-access.js';
 import {sourceAttributionLabel, sourceCredit} from './source-attribution.js';
-import {additionalCitations, citationTitle} from './citation-map.js';
+import {citationTitle, sectionCitations} from './citation-map.js';
+import {openableUrl} from './answer-map.js';
 import {AmbientMap, AnswerMapPanel} from './answer-map-panel.jsx';
 import {afterPartial, afterProgress} from './answer-draft.js';
 
@@ -196,6 +197,11 @@ const SHARE = {
   select: '没能自动复制，长按或选中链接就能复制。',
   bonus: '今天多了一次提问机会。',
   send: '发给朋友…',
+  top: '分享',
+  card: '保存图片',
+  whole: '保存完整回答：',
+  long: '长图',
+  press: '长按图片，保存或发给朋友',
   copy: '复制链接',
   copiedAgain: '已复制',
   failed: '这次没能生成链接，可以稍后再试。',
@@ -328,24 +334,25 @@ function SourceCard({source, selected, onOpen, prefix, candidate, result}) {
   </article>;
 }
 
-function revealSource(element) {
-  element?.closest('details:not([open])')?.setAttribute('open', '');
-  element?.querySelector('details')?.setAttribute('open', '');
-}
-
+// The numbers keep their elements while the page around them re-renders (a second counted, a share
+// link ready): the card open at one is placed by it.
 function Markdown({text, sources, onSelect}) {
-  const content = String(text || '').replace(/\[(S\d+)\](?!\()/g, '[$1](#cite-$1)');
-  return <ReactMarkdown components={{a: ({href, children}) => {
+  // A space before a number would let it start a line, apart from the words it marks.
+  const content = String(text || '').replace(/(\S)[ \t]+(?=\[S\d+\](?!\())/g, '$1').replace(/\[(S\d+)\](?!\()/g, '[$1](#cite-$1)');
+  const select = useRef(onSelect);
+  select.current = onSelect;
+  const components = useMemo(() => ({a: ({href, children}) => {
     if (href?.startsWith('#cite-')) {
       const id = href.slice(6);
       const source = sources.find(item => item.id === id);
       return source
         // A footnote mark: an inline link (a button would sit apart in the line), joined to the word it marks.
-        ? <>{'\u2060'}<a className={`cite ${isMembersOnly(source) ? 'member' : ''}`} href={`#source-${id}`} onClick={event => { event.preventDefault(); onSelect(id); }} title={`${sourceLabel(source)} · ${citationTitle(source)}`} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</a></>
+        ? <>{'\u2060'}<a className={`cite ${isMembersOnly(source) ? 'member' : ''}`} href={`#source-${id}`} aria-haspopup="dialog" onClick={event => { event.preventDefault(); select.current(id, {at: event.currentTarget}); }} title={`${sourceLabel(source)} · ${citationTitle(source)}`} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</a></>
         : null;
     }
     return <span>{children}</span>;
-  }}}>{content}</ReactMarkdown>;
+  }}), [sources]);
+  return <ReactMarkdown components={components}>{content}</ReactMarkdown>;
 }
 
 // A source named in the boundary note shows as its number, like in the text.
@@ -353,16 +360,95 @@ function Limits({text, sources, onSelect}) {
   return <div className="limits"><div><b>这个回答的边界</b><Markdown text={text.replace(/\[?\b(S\d+)\b\]?/g, '[$1]')} sources={sources} onSelect={onSelect}/></div></div>;
 }
 
-// A section can name additional sources beyond those marked inline.
+// The originals by name, each opening at a tap (2026-12-22, the owner: many readers do not see the
+// numbers). Right under the conclusion, so whoever came for the article itself has it at once; the
+// numbers are the text's own. Three show, the rest at a tap.
+const TITLES_SHOWN = 3;
+function SourceTitles({sources}) {
+  const [all, setAll] = useState(false);
+  const listed = sources.filter(source => openableUrl(source.url));
+  if (!listed.length) return null;
+  const shown = all || listed.length <= TITLES_SHOWN + 1 ? listed : listed.slice(0, TITLES_SHOWN);
+  return <nav className="source-titles" aria-label="这条回答用到的原文">
+    {shown.map(source => <a key={source.id} className={isMembersOnly(source) ? 'member' : undefined} href={source.url} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(source.url)}>
+      <b aria-hidden="true">{source.id.slice(1)}</b>
+      <span className="source-titles-name"><strong>{citationTitle(source)}</strong>
+        <small>{[sourceLabel(source), sourceDate(source)].join(' · ')}</small></span>
+      <span className="source-titles-open">{openLabel(source)}<Ext/></span>
+    </a>)}
+    {shown.length < listed.length && <button type="button" onClick={() => setAll(true)}>还有{listed.length - shown.length}份<Chev/></button>}
+  </nav>;
+}
+const openLabel = source => (source.timecode && isVideo(source) ? '观看' : '打开');
+
+// The original a number stands for, opened where the number is (2026-12-22): from the text and from
+// the map alike, so nobody is taken away from the line they were reading. `at` is the number, or
+// the spot on the map; the card stays with it as the page grows, under it or, near the bottom, over it.
+function SourcePopover({source, result, at, onClose}) {
+  const box = useRef(null);
+  const [place, setPlace] = useState(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const put = () => {
+      const node = box.current;
+      if (!node) return;
+      // Its number was written again (an answer still arriving): the card stays where it is.
+      const spot = at.getRect ? at.getRect() : at.isConnected ? at.getClientRects()[0] : null;
+      if (!spot) return;
+      const width = document.documentElement.clientWidth, edge = 12, height = node.offsetHeight;
+      // On a wide screen the card keeps to the column of the text.
+      const column = width > 640 && at.closest?.('.answer, .partial')?.getBoundingClientRect();
+      const from = column ? column.left : edge, to = column ? column.right : width - edge;
+      const left = Math.max(from, Math.min(spot.left + spot.width / 2 - node.offsetWidth / 2, to - node.offsetWidth));
+      const above = spot.bottom + 10 + height > innerHeight - edge && spot.top - 10 - height > 72;
+      setPlace({left: left + scrollX, top: (above ? spot.top - 10 - height : spot.bottom + 10) + scrollY});
+    };
+    put();
+    const watch = new ResizeObserver(put);
+    watch.observe(document.body);
+    watch.observe(box.current);
+    window.addEventListener('resize', put);
+    return () => { watch.disconnect(); window.removeEventListener('resize', put); };
+  }, [at, source]);
+  useEffect(() => {
+    box.current?.focus({preventScroll: true});
+    const outside = event => { if (!box.current?.contains(event.target) && !event.target.closest?.('.cite')) close.current(); };
+    const key = event => {
+      if (event.key !== 'Escape') return;
+      close.current();
+      at.focus?.({preventScroll: true});
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); };
+  }, [at]);
+  return <div className="source-pop" ref={box} role="dialog" aria-label={`出处${source.id.slice(1)}`} tabIndex={-1}
+    style={place ? {left: place.left, top: place.top} : {visibility: 'hidden', left: 0, top: 0}}>
+    <button type="button" className="icon-button source-pop-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
+    <SourceCard source={source} result={result} prefix="pop"/>
+    {openableUrl(source.url) && <a className="pill-button source-pop-open" href={source.url} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(source.url)}>
+      {source.timecode && isVideo(source) ? `从 ${source.timecode} 看原视频` : isPaidLesson(source) ? '打开课节' : '打开原文'}<Ext/></a>}
+  </div>;
+}
+
+// A section ends with the names of the originals it draws on, unless the whole answer has only one,
+// which is already named under the conclusion.
 function SectionBlock({section, sources, onSelect, personal}) {
-  const remaining = additionalCitations(section, sources);
+  const ids = sources.length > 1 ? sectionCitations(section, sources) : [];
   return <section className="answer-section">
     <div className="section-head"><h3>{section.heading}</h3><Kind kind={section.kind} personal={personal}/></div>
     <Markdown text={section.body} sources={sources} onSelect={onSelect}/>
-    {remaining.length > 0 && <div className="section-sources">
-      <span>出处</span>
-      {remaining.map(id => <button type="button" key={id} className={isMembersOnly(sources.find(item => item.id === id)) ? 'member' : undefined} onClick={() => onSelect(id)} aria-label={`查看出处${id.slice(1)}`}>{id.slice(1)}</button>)}
-    </div>}
+    {ids.length > 0 && <ul className="section-sources" aria-label="这一段的出处">
+      {ids.map(id => {
+        const source = sources.find(item => item.id === id), url = openableUrl(source.url);
+        const inner = <><b>{id.slice(1)}</b><span>{citationTitle(source)}{url && <Ext/>}</span></>;
+        const kind = isMembersOnly(source) ? 'member' : undefined;
+        return <li key={id}>{url
+          ? <a className={kind} href={url} target="_blank" rel="noopener noreferrer" onClick={() => trackSource(url)}>{inner}</a>
+          : <button type="button" className={kind} onClick={event => onSelect(id, {at: event.currentTarget})}>{inner}</button>}</li>;
+      })}
+    </ul>}
   </section>;
 }
 
@@ -397,7 +483,7 @@ function Working({message, elapsed, other, onStop, onSelect, onReport, onOther})
       {message.partial.summary && <Summary onVisible={message.onVisible}><Markdown text={message.partial.summary} sources={message.partial.sources} onSelect={onSelect}/></Summary>}
       {message.partial.sections.map((section, index) => <SectionBlock key={index} section={section} sources={message.partial.sources} onSelect={onSelect} personal={!!message.context}/>)}
     </div>}
-    <AnswerMapPanel message={message} live onSelect={onSelect} onOpen={source => trackSource(source.url)}/>
+    <AnswerMapPanel message={message} live onSelect={onSelect}/>
     <p className="working-note">
       <span>{message.model} · 已用{elapsed}秒</span>
       <span>{stale ? '有一会儿没收到新进展了，还在等。' : candidates.length ? '回答还在整理，可以先读找到的材料。' : '找到材料后，会先在这里给你看。'}</span>
@@ -469,26 +555,61 @@ function QrCode({url, note = SHARE.qrNote}) {
 // the page is the conversation's, under its latest answer; the answers before it only save.
 function ShareBar({state = {}, label = SHARE.label, link, bonus, exporting, onCreate, onCopy, onSend, onQr, onExport}) {
   const ready = link && state.phase === 'ready';
+  const saving = (kind, text) => (exporting === kind ? '正在生成…' : text);
   return <div className="share-bar">
     <p className="share-label">{label}</p>
     {ready ? <a className="share-url" href={state.url} target="_blank" rel="noopener">{shareDisplay(state.url)}<Ext/></a>
       : link && state.phase !== 'working' && <p className="share-note">{SHARE.what}</p>}
     {state.error && <p className="share-error" role="alert">{state.error}</p>}
     <div className="share-actions">
-      {ready ? <>
-        <button type="button" className="pill-button share-primary" onClick={onCopy}>{state.copied ? SHARE.copiedAgain : SHARE.copy}</button>
-        <button type="button" className="pill-button" aria-expanded={!!state.qr} onClick={onQr}>{SHARE.qr}</button>
-        {typeof navigator.share === 'function' && <button type="button" className="pill-button" onClick={onSend}>{SHARE.send}</button>}
-      </> : link && <button type="button" className="pill-button share-primary" disabled={state.phase === 'working'} onClick={onCreate}>{state.phase === 'working' ? SHARE.creating : SHARE.create}</button>}
-      <button type="button" className="pill-button" disabled={!!exporting} onClick={() => onExport('png')}>{exporting === 'png' ? '正在生成…' : '保存图片'}</button>
-      <button type="button" className="pill-button" disabled={!!exporting} onClick={() => onExport('pdf')}>{exporting === 'pdf' ? '正在生成…' : '下载PDF'}</button>
+      {ready ? <button type="button" className="pill-button share-primary" onClick={onCopy}>{state.copied ? SHARE.copiedAgain : SHARE.copy}</button>
+        : link && <button type="button" className="pill-button share-primary" disabled={state.phase === 'working'} onClick={onCreate}>{state.phase === 'working' ? SHARE.creating : SHARE.create}</button>}
+      <button type="button" className="pill-button" disabled={!!exporting} onClick={() => onExport('card')}>{saving('card', SHARE.card)}</button>
+      {ready && typeof navigator.share === 'function' && <button type="button" className="pill-button" onClick={onSend}>{SHARE.send}</button>}
+      {ready && <button type="button" className="pill-button" aria-expanded={!!state.qr} onClick={onQr}>{SHARE.qr}</button>}
     </div>
+    {/* 保存图片 is one screen: the question, the conclusion and the originals' names (2026-12-22, the
+        owner: 更短). The whole answer is still a tap away. */}
+    <p className="share-whole">{SHARE.whole}
+      <button type="button" className="text-button" disabled={!!exporting} onClick={() => onExport('long')}>{saving('long', SHARE.long)}</button>
+      <button type="button" className="text-button" disabled={!!exporting} onClick={() => onExport('pdf')}>{saving('pdf', 'PDF')}</button>
+    </p>
     {ready && (state.copied === false || state.copied || state.bonus === 'granted') && <p className="share-status" role="status">
       {state.copied ? SHARE.copied : state.copied === false ? SHARE.select : ''}{state.bonus === 'granted' && <b>{SHARE.bonus}</b>}
     </p>}
     {ready && bonus && state.bonus !== 'granted' && <p className="share-bonus">{SHARE.bonusHint}</p>}
     {ready && state.qr && <QrCode url={state.url} note={label === SHARE.conversation ? SHARE.qrConversation : SHARE.qrNote}/>}
     {ready && IN_WECHAT && <p className="share-hint">{SHARE.wechat}</p>}
+  </div>;
+}
+
+// The line an answer opens with, and 分享 at its end: a reader who wants to pass it on need not read
+// to the bottom first (2026-12-22). It opens the same share bar as the one under the answer.
+function AnswerTop({children, open, onToggle, bar}) {
+  return <>
+    <div className="answer-top">
+      <p className="answer-meta">{children}</p>
+      {bar && <button type="button" className="share-top" aria-expanded={open} onClick={onToggle}><Share size={15} aria-hidden="true"/>{SHARE.top}</button>}
+    </div>
+    {bar && open && <div className="share-top-panel">{bar}</div>}
+  </>;
+}
+
+// A saved picture inside WeChat, which neither downloads nor passes on a page's files: shown whole,
+// to be kept with a long press.
+function SavedImage({image, onClose}) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.focus();
+    const key = event => { if (event.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, []);
+  return <div className="backdrop saved-image" onClick={onClose}>
+    <section role="dialog" aria-modal="true" aria-label="保存图片" tabIndex={-1} ref={ref} onClick={event => event.stopPropagation()}>
+      <p>{SHARE.press}<button type="button" className="icon-button" aria-label="关闭" onClick={onClose}><X size={20}/></button></p>
+      <img src={image} alt="这条回答的图片"/>
+    </section>
   </div>;
 }
 
@@ -520,14 +641,16 @@ function Upvote({like, nested, onLike}) {
   </button>;
 }
 
-function QuestionCard({card, open, detail, like, share, exporting, feedback, selected, nested, children, onToggle, onSimilar, onLike, onQr, onExport, onCopy, onSend, onSelect, onFeedback}) {
+function QuestionCard({card, open, detail, like, share, exporting, feedback, selected, nested, children, onToggle, onSimilar, onLike, onQr, onExport, onCopy, onSend, onSelect, onFeedback, shareTop, onShareTop}) {
   const prefix = `q-${card.public_id}`;
   const similar = card.similar_count ?? card.topic_question_count;
   const often = card.role === 'common' && similar >= 2;
   const meta = !often && similar >= 2 ? `${similar}次类似提问` : '';
-  const select = (id, options) => onSelect(prefix, id, options);
   const answer = detail && typeof detail === 'object' ? detail.answer : null;
-  // Its map, as under an answer here (2026-10-13, the owner: it shows how much stands behind it).
+  const turns = answer ? detail.turns || [] : [];
+  const select = (id, options) => onSelect(prefix, id, answer, options);
+  const shareBar = answer && <ShareBar state={share} link bonus={false} label={turns.length ? SHARE.conversation : SHARE.label} exporting={exporting}
+    onCopy={onCopy} onSend={onSend} onQr={onQr} onExport={kind => onExport(kind, answer, turns)}/>;
   const mapMessage = useMemo(() => (answer ? {id: card.public_id, public: true, result: {...answer, status: 'answered'}} : null), [answer, card.public_id]);
   return <article className={`qcard ${open ? 'open' : ''} ${nested ? 'nested' : ''}`} id={nested ? undefined : `qcard-${card.public_id}`}>
     <div className="qcard-row">
@@ -545,26 +668,27 @@ function QuestionCard({card, open, detail, like, share, exporting, feedback, sel
     </div>
     {open && <div className="qcard-body">
       {answer ? <div className="answer">
+        <AnswerTop open={shareTop} onToggle={onShareTop} bar={shareBar}><span>{answer.sources.some(isPaidLesson) ? 'AI整理' : 'AI根据公开材料整理'}</span></AnswerTop>
         <div className="summary"><Markdown text={answer.summary} sources={answer.sources} onSelect={select}/></div>
-        {answer.sources.length > 0 && <AnswerMapPanel message={mapMessage} onSelect={select} onOpen={source => trackSource(source.url)}
-          selected={selected?.startsWith(`${prefix}:`) ? selected.slice(prefix.length + 1) : null}/>}
-        {/* Opened, it can be shared at once: under its map, as under an answer here. */}
-        <ShareBar state={share} link bonus={false} exporting={exporting} onCopy={onCopy} onSend={onSend} onQr={onQr}
-          onExport={kind => onExport(kind, answer)}/>
+        <SourceTitles sources={answer.sources}/>
         {answer.sections.map((section, index) => <SectionBlock key={index} section={section} sources={answer.sources} onSelect={select}/>)}
         {answer.limitations && <Limits text={answer.limitations} sources={answer.sources} onSelect={select}/>}
+        {/* Its map, as under an answer here (2026-10-13, the owner: it shows how much stands behind it). */}
+        <AnswerMapPanel message={mapMessage} onSelect={select}
+          selected={selected?.startsWith(`${prefix}:`) ? selected.slice(prefix.length + 1) : null}/>
         {answer.sources.length > 0 && <details className="inline-sources">
           <summary>回到{answer.sources.length}份原文<Chev/></summary>
           <div>{answer.sources.map(source => <SourceCard key={source.id} source={source} prefix={prefix} selected={selected === `${prefix}:${source.id}`}/>)}</div>
         </details>}
         {/* The rest of the conversation (2026-10-15): each follow-up after the answer, as on its page. */}
-        {(detail.turns || []).map((turn, index) => {
+        {turns.map((turn, index) => {
           const turnPrefix = `${prefix}-t${index + 2}`;
-          const pick = id => onSelect(turnPrefix, id);
+          const pick = (id, options) => onSelect(turnPrefix, id, turn.answer, options);
           return <section className="qcard-turn" key={turnPrefix} aria-label={`追问：${turn.question}`}>
             <p className="qcard-turn-label">追问</p>
             <h3 className="qcard-turn-question"><Phrases text={turn.question}/></h3>
             <div className="summary"><Markdown text={turn.answer.summary} sources={turn.answer.sources} onSelect={pick}/></div>
+            <SourceTitles sources={turn.answer.sources}/>
             {turn.answer.sections.map((section, i) => <SectionBlock key={i} section={section} sources={turn.answer.sources} onSelect={pick}/>)}
             {turn.answer.limitations && <Limits text={turn.answer.limitations} sources={turn.answer.sources} onSelect={pick}/>}
             {turn.answer.sources.length > 0 && <details className="inline-sources">
@@ -573,6 +697,7 @@ function QuestionCard({card, open, detail, like, share, exporting, feedback, sel
             </details>}
           </section>;
         })}
+        {shareBar}
         <p className="qcard-attribution">{DISCOVERY.attribution}</p>
       </div> : <p className="qcard-note">{detail === 'failed' ? '这条回答暂时打不开，请稍后再试。' : '正在打开…'}</p>}
       <div className="qcard-actions">
@@ -863,6 +988,14 @@ function App() {
     setReporting({place, turn});
   };
   const [exporting, setExporting] = useState('');
+  const [savedImage, setSavedImage] = useState('');
+  // Whose 分享 at the top is open: a turn's id, or q-<id> for a question in the list.
+  const [shareTop, setShareTop] = useState('');
+  const toggleShareTop = id => setShareTop(value => (value === id ? '' : id));
+  // The original open beside its number, in the text or on the map.
+  const [peek, setPeek] = useState(null);
+  // The turn on screen, for the sources beside the conversation.
+  const [readingTurn, setReadingTurn] = useState(null);
   const [account, setAccount] = useState(null);
   const [loginStep, setLoginStep] = useState('');
   const [foundingOpen, setFoundingOpen] = useState(false);
@@ -1298,27 +1431,43 @@ function App() {
   };
   const logout = () => { setLoginStep(''); void logoutAsk().then(refreshAccount); };
   const openAbout = (focusInput = false) => setAbout({focusInput});
-  const latestWithSources = messages.find(m => m.id === sourceTurn) || (busy ? messages.at(-1) : messages.filter(m => m.result || m.previewSources?.length).at(-1));
+  // The sources beside the conversation are those of the answer being read (2026-12-22): with several
+  // turns they used to stay the last one's, whatever was on screen.
+  useEffect(() => {
+    if (messages.length < 2) { setReadingTurn(null); return undefined; }
+    const line = new IntersectionObserver(entries => {
+      const on = entries.find(entry => entry.isIntersecting);
+      const turn = on && messages.find(m => `turn-${m.id}` === on.target.id);
+      if (turn) setReadingTurn(turn.id);
+    }, {rootMargin: '-30% 0px -69% 0px'});
+    for (const m of messages) { const node = document.getElementById(`turn-${m.id}`); if (node) line.observe(node); }
+    return () => line.disconnect();
+  }, [messages.map(m => m.id).join()]);
+  const withSources = messages.filter(m => m.result || m.previewSources?.length);
+  const latestWithSources = busy ? messages.at(-1) : withSources.find(m => m.id === readingTurn) || withSources.at(-1);
   const railSources = latestWithSources?.result?.sources || latestWithSources?.previewSources || [];
   const provisional = !!latestWithSources && !latestWithSources.result;
   const sourcesOnly = latestWithSources?.result?.status !== 'answered';
 
+  // A number, in the text or on the map, opens its original where it is; pressed again, it closes.
+  const openPeek = (key, id, result, sources, options) => {
+    const source = sources.find(item => item.id === id);
+    if (!options?.at || !source) return;
+    track('Ask Source Peek', {surface: SURFACE, from: options.at.getRect ? 'map' : 'text'});
+    setPeek(open => (open?.key === `${key}:${id}` && open.at === options.at ? null : {key: `${key}:${id}`, source, result, at: options.at}));
+  };
+  const closePeek = () => setPeek(null);
+  useEffect(closePeek, [messages.length, openCard, openNested, view]);
   const selectSource = (id, turnId, options) => {
     setSourceTurn(turnId);
     setSelected(id);
+    const turn = messages.find(m => m.id === turnId);
+    openPeek(turnId, id, turn?.result, turn?.result?.sources || [...(turn?.partial?.sources || []), ...(turn?.previewSources || [])], options);
     requestAnimationFrame(() => {
       const rail = document.getElementById(`rail-source-${id}`);
-      const inline = document.getElementById(`turn-${turnId}-source-${id}`);
-      if (rail?.getClientRects().length) {
-        revealSource(rail);
-        const box = rail.closest('.rail');
-        box?.scrollTo({top: rail.offsetTop - box.clientHeight / 2 + rail.clientHeight / 2, behavior: scrollBehavior()});
-        return;
-      }
-      // A map link already opened the original. Keep the reader's place on return.
-      if (options?.fromMap) return;
-      revealSource(inline);
-      inline?.scrollIntoView({behavior: scrollBehavior(), block: 'center'});
+      if (!rail?.getClientRects().length) return;
+      const box = rail.closest('.rail');
+      box?.scrollTo({top: rail.offsetTop - box.clientHeight / 2 + rail.clientHeight / 2, behavior: scrollBehavior()});
     });
   };
   const focusInput = () => requestAnimationFrame(() => {
@@ -1442,19 +1591,15 @@ function App() {
     setCardShare(card.public_id, {qr: open});
     if (open) sharedCard(card, 'qr');
   };
-  const exportCard = (kind, card, answer) => {
+  const exportCard = (kind, card, answer, turns) => {
     sharedCard(card, kind);
     return deliver(kind, `q-${card.public_id}`, {question: card.question, result: {...answer, status: 'answered'},
-      date: card.asked_at ? new Date(card.asked_at) : new Date(), personal: false, other: true, link: cardLink(card)});
+      date: card.asked_at ? new Date(card.asked_at) : null, personal: false, other: true, link: cardLink(card),
+      turns: turns.map(turn => ({question: turn.question, result: {...turn.answer, status: 'answered'}}))});
   };
-  const selectCardSource = (prefix, id, options) => {
+  const selectCardSource = (prefix, id, answer, options) => {
     setCardSource(`${prefix}:${id}`);
-    if (options?.fromMap) return;
-    requestAnimationFrame(() => {
-      const target = document.getElementById(`${prefix}-source-${id}`);
-      revealSource(target);
-      target?.scrollIntoView({behavior: scrollBehavior(), block: 'center'});
-    });
+    openPeek(prefix, id, answer, answer.sources, options);
   };
   const startOver = () => {
     if (messages.length) enterPage('start');
@@ -1640,16 +1785,23 @@ function App() {
     }
   }
 
-  // A long image shares well in chat apps; the PDF keeps the source links clickable. On a phone the
-  // image goes to the share sheet; otherwise either is downloaded.
+  // 'card' is one screen, 'long' the whole answer, and the PDF keeps the source links clickable. On a
+  // phone an image goes to the share sheet, inside WeChat it shows to be kept with a long press;
+  // otherwise it is downloaded.
   async function deliver(kind, key, data) {
     markUsage('export');
     setExporting(`${key}-${kind}`);
     try {
       const {exportAnswer} = await import('./share.js');
       const {blob, name, type} = await exportAnswer(kind, data);
+      if (kind !== 'pdf' && IN_WECHAT) {
+        const reader = new FileReader();
+        await new Promise((resolve, reject) => { reader.onload = resolve; reader.onerror = reject; reader.readAsDataURL(blob); });
+        setSavedImage(reader.result);
+        return;
+      }
       const file = new File([blob], name, {type});
-      if (kind === 'png' && window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({files: [file]})) {
+      if (kind !== 'pdf' && window.matchMedia('(pointer: coarse)').matches && navigator.canShare?.({files: [file]})) {
         try { await navigator.share({files: [file], title: '问问立正'}); return; }
         catch (err) { if (err?.name === 'AbortError') return; }
       }
@@ -1662,8 +1814,19 @@ function App() {
     } catch { setError(MESSAGES.export); }
     finally { setExporting(''); }
   }
-  const exportTurn = (kind, m) => deliver(kind, m.id, {question: m.question, result: m.result, date: new Date(), personal: !!(m.context || m.personal),
-    other: !!m.shared, link: shares[m.id]?.phase === 'ready' ? shares[m.id].url : ''});
+  const exportingOf = key => (exporting.startsWith(`${key}-`) ? exporting.slice(key.length + 1) : exporting ? 'other' : '');
+  // Under the latest answer it is the conversation that is saved, as its link opens it: from its first
+  // question on, since a follow-up alone does not say what it is about. An earlier follow-up saved by
+  // itself says which question it followed. The day is the day it was asked.
+  const exportTurn = (kind, m) => {
+    const whole = m.id === lastAnswered?.id;
+    const first = answeredTurns[0], from = whole ? first : m;
+    const own = turn => !!(turn.context || turn.personal);
+    const asked = from.askedAt || (typeof from.id === 'number' && from.id > 1e12 ? from.id : '');
+    return deliver(kind, m.id, {question: from.question, result: from.result, date: asked ? new Date(asked) : null, personal: own(from),
+      other: !!from.shared, link: shares[m.id]?.phase === 'ready' ? shares[m.id].url : '', after: from === first ? '' : first.question,
+      turns: whole ? answeredTurns.slice(1).map(turn => ({question: turn.question, result: turn.result, personal: own(turn)})) : []});
+  };
 
   // 分享这条回答. Sharing may give back one of today's questions, once a day, after one was used.
   const bonusOffer = !IN_APP && !IN_WECHAT && !!account?.enabled && !account.unavailable && !account.founding
@@ -1874,10 +2037,10 @@ function App() {
   // own like and answer.
   const questionCard = (card, nested = false) => <QuestionCard key={card.public_id} card={card} nested={nested}
     open={(nested ? openNested : openCard) === card.public_id} detail={cardDetails[card.public_id]} like={likeOf(card)} share={cardShare(card)}
-    exporting={exporting.startsWith(`q-${card.public_id}-`) ? exporting.slice(-3) : exporting ? 'other' : ''}
+    exporting={exportingOf(`q-${card.public_id}`)} shareTop={shareTop === `q-${card.public_id}`} onShareTop={() => toggleShareTop(`q-${card.public_id}`)}
     feedback={cardFeedback[card.public_id]} selected={cardSource} onToggle={event => toggleCard(card, view, nested, event.currentTarget)}
     onSimilar={() => askSimilar(card)} onLike={() => void likeCard(card)} onQr={() => qrCard(card)}
-    onExport={(kind, answer) => void exportCard(kind, card, answer)}
+    onExport={(kind, answer, turns) => void exportCard(kind, card, answer, turns)}
     onCopy={() => void copyCard(card)} onSend={() => void sendCard(card)} onSelect={selectCardSource} onFeedback={() => feedbackCard(card)}>
     {!nested && card.role === 'common' && card.similar?.length > 0 && <div className="qcard-similar">
       <button type="button" className="qcard-similar-toggle" aria-expanded={openSimilar.has(card.public_id)} onClick={() => toggleSimilar(card)}>
@@ -1991,8 +2154,14 @@ function App() {
           <section className="thread" aria-label="当前对话">
             {messages.map((m, index) => {
               const last = index === messages.length - 1;
-              // The conversation's page is shared under its latest answer.
+              // The conversation's page is shared under its latest answer, and from the top of its first
+              // and latest ones; an answer in between only saves.
               const sharing = m.id === lastAnswered?.id;
+              const shareBar = turn => <ShareBar state={shares[turn.id]}
+                label={turn.id !== lastAnswered?.id ? SHARE.save : answeredCount > 1 ? SHARE.conversation : SHARE.label}
+                link={turn.id === lastAnswered?.id && !!(turn.result.share || shares[turn.id]?.url)} bonus={turn.id === lastAnswered?.id && bonusOffer && !!turn.result.share}
+                exporting={exportingOf(turn.id)} onCreate={() => createShare(turn)} onCopy={() => copyShare(turn)} onSend={() => sendShare(turn)}
+                onQr={() => toggleQr(turn)} onExport={kind => exportTurn(kind, turn)}/>;
               const working = busy && last;
               const sources = m.result?.sources || [];
               const select = (id, options) => selectSource(id, m.id, options);
@@ -2010,29 +2179,28 @@ function App() {
                       onOther={card => openFromLive(card, 'waiting')}/>
                   : <section className="working idle"><Candidates sources={m.previewSources} turnId={m.id} onSelect={select}/></section>)}
                 {m.result && <div className="answer">
-                  {m.result.status === 'sources-only'
-                    ? <p className="answer-meta"><span>找到的材料</span></p>
-                    : <p className="answer-meta"><span>{sources.some(isPaidLesson) ? 'AI整理' : 'AI根据公开材料整理'}</span><small>{m.model}{m.elapsed ? ` · ${m.elapsed}秒` : ''}</small></p>}
+                  <AnswerTop open={shareTop === m.id} onToggle={() => toggleShareTop(m.id)}
+                    bar={m.result.status === 'answered' && (sharing || m.id === answeredTurns[0]?.id) && shareBar(lastAnswered)}>
+                    {m.result.status === 'sources-only' ? <span>找到的材料</span>
+                      : <><span>{sources.some(isPaidLesson) ? 'AI整理' : 'AI根据公开材料整理'}</span><small>{m.model}{m.elapsed ? ` · ${m.elapsed}秒` : ''}</small></>}
+                  </AnswerTop>
                   <Summary onVisible={m.result.status === 'answered' && m.result.summary
                     ? (m.result === SHARED?.answer ? metrics.sharedVisible : m.onVisible) : undefined}>
                     <Markdown text={m.result.summary} sources={sources} onSelect={select}/>
                   </Summary>
-                  {sources.length > 0 && <AnswerMapPanel message={m} selected={sourceTurn === m.id ? selected : null} onSelect={select} onOpen={source => trackSource(source.url)}/>}
+                  <SourceTitles sources={sources}/>
                   {(m.result.sections || []).map((section, i) => <SectionBlock key={i} section={section} sources={sources} onSelect={select} personal={m.shared && m.personal ? 'asker' : !!(m.context || m.personal)}/>)}
                   {m.result.clarifying_questions?.length > 0 && <div className="clarify">
                     <p>再补充一点，回答会更贴合你</p>
                     {m.result.clarifying_questions.map(item => <button type="button" key={item} onClick={() => promptSituation(item, m.question)}>{item}</button>)}
                   </div>}
                   {m.result.limitations && <Limits text={m.result.limitations} sources={sources} onSelect={select}/>}
+                  <AnswerMapPanel message={m} selected={sourceTurn === m.id ? selected : null} onSelect={select}/>
                   {sources.length > 0 && <details className="inline-sources" open>
                     <summary>回到{sources.length}份原文<Chev/></summary>
                     <div>{sources.map(source => <SourceCard key={source.id} source={source} result={m.result} prefix={`turn-${m.id}`} selected={sourceTurn === m.id && selected === source.id} onOpen={id => { setSelected(id); setSourceTurn(m.id); }}/>)}</div>
                   </details>}
-                  {m.result.status === 'answered' && <div id={`share-${m.id}`}><ShareBar state={shares[m.id]}
-                    label={!sharing ? SHARE.save : answeredCount > 1 ? SHARE.conversation : SHARE.label}
-                    link={sharing && !!(m.result.share || shares[m.id]?.url)} bonus={sharing && bonusOffer && !!m.result.share}
-                    exporting={exporting === `${m.id}-png` ? 'png' : exporting === `${m.id}-pdf` ? 'pdf' : exporting ? 'other' : ''}
-                    onCreate={() => createShare(m)} onCopy={() => copyShare(m)} onSend={() => sendShare(m)} onQr={() => toggleQr(m)} onExport={kind => exportTurn(kind, m)}/></div>}
+                  {m.result.status === 'answered' && <div id={`share-${m.id}`}>{shareBar(m)}</div>}
                   <div className="answer-actions">
                     <button type="button" className="ghost-button" onClick={() => copy(m.result)}>{copied === m.result ? '已复制' : m.result.status === 'sources-only' ? '复制这些出处' : '复制回答和出处'}</button>
                     {!m.result.retryable && <button type="button" className="ghost-button" onClick={() => openReport('answer', m)}>{REPORT_COPY.zh.button}</button>}
@@ -2067,9 +2235,11 @@ function App() {
           </section>
           <div className="dock">{composer}</div>
         </div>
-        {railSources.length > 0 && <aside className="rail" aria-label="出处">
+        {/* Keyed by its turn: another turn's sources start from the top. */}
+        {railSources.length > 0 && <aside className="rail" aria-label="出处" key={latestWithSources.id}>
           <div className="rail-head">
             <h2>{provisional ? '已找到的材料' : sourcesOnly ? '找到的原文' : '出处'}</h2>
+            {messages.length > 1 && <p className="rail-turn">{latestWithSources.question}</p>}
             <p>{provisional ? (busy && latestWithSources === messages.at(-1) ? '候选材料，回答还在整理。' : '检索到的材料，可以先读原文。') : sourcesOnly ? `共${railSources.length}份，点开阅读。` : `回答用到的${railSources.length}份原文，点开核对。`}</p>
           </div>
           {railSources.map(source => <SourceCard key={`${latestWithSources.id}-${source.id}-${source.url}`} source={source} result={latestWithSources.result}
@@ -2083,6 +2253,8 @@ function App() {
     <div className="arrived-place" aria-live="polite">{arrivedTurn && <button type="button" className={`arrived ${arrivedTurn.ok ? '' : 'unfinished'}`} onClick={toArrived}>
       {arrivedTurn.ok ? DISCOVERY.arrived : DISCOVERY.unfinished}<span aria-hidden="true">↑</span>
     </button>}</div>
+    {peek && <SourcePopover key={peek.key} source={peek.source} result={peek.result} at={peek.at} onClose={closePeek}/>}
+    {savedImage && <SavedImage image={savedImage} onClose={() => setSavedImage('')}/>}
     {historyOpen && <MyQuestions items={askedHere} busy={busy} close={() => setHistoryOpen(false)} onOpen={openAsked}
       onForget={id => setAskedHere(forgetAsked(id))} onForgetAll={() => { setAskedHere(forgetAll()); setHistoryOpen(false); }}/>}
     {about && <About close={() => setAbout(null)} meta={meta} account={account} focusInput={about.focusInput} publicArchive={publicArchive} contextKept={contextKept} onRevokeConsent={revokeConsent}/>}

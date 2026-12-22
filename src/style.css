@@ -2049,102 +2049,20 @@ main {
   --map-gold: #ecd098;
 }
 
-.map-top,
-.map-top button,
-.map-course,
-.map-link {
-  display: flex;
-  align-items: center;
-}
-
 .map-top {
   position: relative;
   z-index: 1;
-  justify-content: space-between;
+  display: flex;
+  align-items: center;
   padding: 6px var(--map-inset) 0;
   min-height: 50px;
   font-size: 15px;
   color: var(--on-forest);
 }
 
-.map-top button {
-  gap: 6px;
-  min-height: 44px;
-  font-size: 13px;
-  color: var(--on-forest-2);
-}
-
 .answer-map-done .answer-map-legend {
   font-size: 12.5px;
   color: var(--on-forest-2);
-}
-
-.map-course {
-  gap: 7px;
-  padding: 12px 0 4px;
-  border-top: 1px solid rgb(248 241 228 / 18%);
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--map-gold);
-}
-
-.map-course span {
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.map-link {
-  width: 100%;
-  min-height: 44px;
-  gap: 10px;
-  padding-block: 8px;
-  text-align: left;
-  line-height: 1.55;
-  color: var(--on-forest);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
-  --mark: #9bd8ac;
-}
-
-.map-link.member {
-  --mark: var(--map-gold);
-}
-
-.map-link + .map-link {
-  border-top: 1px solid rgb(248 241 228 / 10%);
-}
-
-.map-link b {
-  flex: none;
-  min-width: 20px;
-  padding-inline: 3px;
-  text-align: center;
-  border-radius: 5px;
-  line-height: 20px;
-  font-size: 12px;
-  color: var(--forest-2);
-  background: var(--mark);
-}
-
-.map-link small {
-  color: var(--mark);
-  margin-right: 8px;
-  font-size: 12px;
-}
-
-.map-link .ext {
-  margin-left: auto;
-  font-size: 15px;
-  color: var(--mark);
-  flex: none;
-}
-
-.map-link:is(:hover, [aria-current]) span:not(.ext),
-.map-top button:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
 }
 
 .answer-map :is(button, a):focus-visible {
@@ -2484,18 +2402,20 @@ main {
   color: var(--amber);
 }
 
-/* Citations: small green numbers in the line, like footnote marks, with a larger hidden hit area. */
+/* Citations: a small numbered chip in the line, with a larger hidden hit area (2026-12-22: as bare
+   raised figures of 9 by 18 pixels, many readers did not see that they open something). */
 .cite {
   position: relative;
   display: inline;
-  margin-left: 1px;
-  padding: 1px 2px;
-  border-radius: 3px;
+  margin: 0 1px 0 3px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--green-tint);
   color: var(--green-text);
-  font-size: 0.68em;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1;
-  vertical-align: super;
+  vertical-align: 1px;
   font-variant-numeric: tabular-nums;
   transition: background 0.2s, color 0.2s;
 }
@@ -2503,37 +2423,195 @@ main {
 .cite::after {
   content: "";
   position: absolute;
-  inset: -10px -7px;
+  inset: -10px -5px;
 }
 
-.cite:hover,
-.section-sources button:hover {
+.cite:hover {
   background: var(--green);
   color: #fff;
 }
 
-.section-sources {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 12px;
+/* The originals by name under the conclusion: each row opens one. */
+.source-titles {
+  margin-top: 22px;
+  border-top: 1px solid var(--rule);
 }
 
-.section-sources span {
-  margin-right: 4px;
+.source-titles > a {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+}
+
+.source-titles b,
+.section-sources b {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--green-tint);
+  color: var(--green-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.source-titles strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.source-titles small {
+  display: block;
+  margin-top: 1px;
   font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.source-titles-open {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--green-text);
+  white-space: nowrap;
+}
+
+.source-titles-open .ext {
+  color: inherit;
+}
+
+.source-titles > a:hover strong,
+.section-sources a:hover > span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.source-titles > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding-left: 36px;
+  font-size: 13.5px;
   color: var(--muted);
 }
 
-.section-sources button {
-  min-width: 28px;
-  height: 28px;
-  border-radius: 6px;
+/* The names of the originals a section draws on, at its end. */
+.answer-section .section-sources {
+  display: grid;
+  gap: 2px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer-section .section-sources li {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.section-sources :is(a, button) {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: 100%;
+  padding: 5px 0;
   color: var(--green-text);
-  font-size: 13px;
-  font-weight: 700;
-  transition: background 0.2s, color 0.2s;
+  text-align: left;
+}
+
+.section-sources b {
+  width: 21px;
+  height: 21px;
+  font-size: 12px;
+}
+
+.section-sources a > span,
+.section-sources button > span {
+  overflow-wrap: anywhere;
+}
+
+.section-sources .ext {
+  color: inherit;
+}
+
+/* The original a number stands for, opened beside the number. */
+.source-pop {
+  position: absolute;
+  z-index: 15;
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(70vh, 520px);
+  padding: 4px 18px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--rule-2),
+    0 18px 44px -18px rgb(20 30 20 / 0.42);
+  outline: none;
+  animation: fade 0.16s ease both;
+}
+
+.source-pop .source {
+  padding: 14px 0 0;
+  border-top: 0;
+}
+
+.source-pop .source-meta {
+  padding-right: 34px;
+}
+
+.source-pop .source-meta time {
+  margin-left: 0;
+}
+
+.source-pop .source-title {
+  font-size: 17px;
+}
+
+/* Its button below says where in the video it starts. */
+.source-pop .source-time {
+  display: none;
+}
+
+.source-pop-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+
+.source-pop-open {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin-top: 14px;
+  background: var(--green);
+  box-shadow: none;
+  color: #fff;
+  font-weight: 600;
+}
+
+.source-pop-open:hover:not(:disabled) {
+  background: var(--green-deep);
+  color: #fff;
+}
+
+.source-pop-open .ext {
+  color: inherit;
 }
 
 .clarify {
@@ -2612,6 +2690,89 @@ main {
   gap: 4px;
   margin: 24px 0 0 -10px;
   scroll-margin-top: calc(var(--header-h) + 24px);
+}
+
+/* 分享 at the top of an answer, at the end of the line that says who wrote it. */
+.answer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.share-top {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin-right: -12px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--green-text);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+/* Its words end where the text ends, so its ground would reach past the panel it opens: none there. */
+@media (hover: hover) {
+  .share-top[aria-expanded="false"]:hover {
+    background: var(--green-tint);
+  }
+}
+
+.share-top-panel {
+  margin: 8px 0 20px;
+  padding: 14px 18px 12px;
+  border-radius: 12px;
+  background: var(--paper-2);
+}
+
+.share-top-panel .share-bar {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.share-whole {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.share-whole .text-button {
+  min-height: 40px;
+}
+
+.saved-image section {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  max-height: 92dvh;
+  outline: none;
+}
+
+.saved-image p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  color: var(--on-forest);
+}
+
+.saved-image p .icon-button {
+  color: inherit;
+}
+
+.saved-image img {
+  width: 100%;
+  min-height: 0;
+  border-radius: 10px;
+  object-fit: contain;
+  object-position: top;
 }
 
 /* 分享这条回答 (ShareBar): the answer's own page, on a hairline under it. Its address is the
@@ -2714,6 +2875,18 @@ main {
   align-items: center;
   gap: 8px 14px;
   margin-top: 12px;
+}
+
+/* Four on a phone stand two by two, none left alone on a line. */
+@media (max-width: 480px) {
+  .share-actions:has(> :nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .share-actions:has(> :nth-child(4)) > .pill-button {
+    justify-content: center;
+  }
 }
 
 .share-error {
@@ -2945,13 +3118,19 @@ main {
 }
 
 .source-num.member,
-.cite.member,
-.section-sources button.member {
+.source-titles .member .source-titles-open,
+.section-sources .member {
   color: var(--member-ink);
 }
 
-.cite.member:hover,
-.section-sources button.member:hover {
+.cite.member,
+.source-titles .member b,
+.section-sources .member b {
+  background: var(--member-tint);
+  color: var(--member-ink);
+}
+
+.cite.member:hover {
   background: var(--member-ink);
   color: #fff;
 }
@@ -3168,6 +3347,17 @@ main {
   font-family: var(--serif);
   font-size: 22px;
   font-weight: 700;
+}
+
+.rail-head .rail-turn {
+  display: -webkit-box;
+  margin-bottom: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-2);
 }
 
 .rail-head p {

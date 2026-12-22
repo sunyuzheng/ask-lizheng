@@ -1,12 +1,13 @@
-// Turns one answer into a shareable long image or an A4 PDF, drawn on canvas in
-// lizheng.ai's look: the question first, then the answer with its map (the cited
-// sources numbered as in the text; in a PDF each number opens its source), its
-// limits and the sources, and a footer with the 立正 seal, the answer's own page
-// and a QR code to it (to ask.lizheng.ai when it has none). Loaded only when
+// Turns an answer, or a conversation of several, into a picture of one screen, a long image or
+// an A4 PDF, drawn on canvas in lizheng.ai's look. The picture of one screen is the question, the
+// conclusion and the originals' names. The other two are the whole answer: the question first, then
+// the answer, its limits, its map (the cited sources numbered as in the text; in a PDF each number
+// opens its source) and the sources, then each follow-up the same way. All end with the 立正 seal, the
+// answer's own page and a QR code to it (to ask.lizheng.ai when it has none). Loaded only when
 // someone saves an answer.
 import qrcode from 'qrcode-generator';
 import {loadAnswerMap, paintAnswerMap, openableUrl} from './answer-map.js';
-import {additionalCitations, citationMap, citationTitle} from './citation-map.js';
+import {additionalCitations, citationMap, citationTitle, MAP_MIN} from './citation-map.js';
 import {MARK_PATHS, MARK_TRANSFORM, MARK_VIEWBOX} from './mark.js';
 import {isMembersOnly, isPaidLesson, memberJoinUrl, readerAnswer, sourceAccessNote, sourceTypeLabel} from './source-access.js';
 import {sourceAttributionLabel} from './source-attribution.js';
@@ -288,31 +289,20 @@ function sourceRow(ctx, source, number) {
   }};
 }
 
-// Use the same grouping and numbers as the page. Only public strokes have
-// timeline positions. Each additional source gets its own row and PDF link.
+// The page's map, with the page's numbers and from as many originals (MAP_MIN). Every original,
+// on it or not, is in the list of sources right under it.
 const MAP_W = 600, MAP_H = 258;
 function mapRow(map, result, kind) {
-  const {sources, cited, plotted, lessons, unplaced, label, span} = citationMap(map, result);
-  if (!sources.length) return null;
-  const scale = INNER / MAP_W, mapH = cited.length ? Math.round(MAP_H * scale) : 0;
-  const top = 54, rowH = 52, links = [];
+  const {cited, plotted, label, span} = citationMap(map, result);
+  if (plotted.length < MAP_MIN) return null;
+  const scale = INNER / MAP_W, mapH = Math.round(MAP_H * scale), top = 54;
   const art = document.createElement('canvas');
-  if (mapH) {
-    const hits = paintAnswerMap(art, map, {live: false, done: true, stage: 'done', candidates: [], cards: [], cited,
-      sources: new Map(plotted.map(source => [source.id, source])), selected: null}, {width: MAP_W, height: MAP_H, scale: scale * 2, font: SANS});
-    const urls = new Map(plotted.map(source => [source.id, openableUrl(source.url)]));
-    for (const hit of hits) if (kind === 'pdf' && urls.get(hit.id)) {
-      links.push({x: PAD + hit.x * scale, y: top + hit.y * scale, w: hit.w * scale, h: hit.h * scale, url: urls.get(hit.id)});
-    }
-  }
-  const courseTop = top + mapH + unplaced.length * rowH;
-  const rows = [...unplaced, ...lessons].map((source, i) => {
-    const y = top + mapH + i * rowH + (i >= unplaced.length ? rowH : 0);
-    const url = openableUrl(source.url);
-    if (kind === 'pdf' && url) links.push({x: PAD + 24, y, w: INNER - 48, h: rowH, url});
-    return {source, y};
-  });
-  const h = courseTop + (lessons.length ? (lessons.length + 1) * rowH : 0) + 20;
+  const hits = paintAnswerMap(art, map, {live: false, done: true, stage: 'done', candidates: [], cards: [], cited,
+    sources: new Map(plotted.map(source => [source.id, source])), selected: null}, {width: MAP_W, height: MAP_H, scale: scale * 2, font: SANS});
+  const urls = new Map(plotted.map(source => [source.id, openableUrl(source.url)]));
+  const links = kind === 'pdf' ? hits.filter(hit => urls.get(hit.id))
+    .map(hit => ({x: PAD + hit.x * scale, y: top + hit.y * scale, w: hit.w * scale, h: hit.h * scale, url: urls.get(hit.id)})) : [];
+  const h = top + mapH + 20;
   return {h, links, draw(c, y) {
     const glow = c.createLinearGradient(PAD, 0, PAD + INNER, 0);
     glow.addColorStop(0, '#0b2f1b'); glow.addColorStop(0.62, C.forest); glow.addColorStop(1, '#1a5132');
@@ -323,35 +313,33 @@ function mapRow(map, result, kind) {
     c.font = font(400, 20); c.textAlign = 'right';
     const hint = kind === 'pdf' ? '点编号打开原文' : '编号与正文一致';
     const member = plotted.some(isMembersOnly) ? '图上金色编号需会员  ·  ' : '';
-    c.fillText((span ? `图中 ${plotted.length} 份 · ${span}   ` : '') + member + hint, PAD + INNER - 28, y + 35);
+    c.fillText(`图中 ${plotted.length} 份${span ? ` · ${span}` : ''}   ${member}${hint}`, PAD + INNER - 28, y + 35);
     c.textAlign = 'left';
-    if (mapH) c.drawImage(art, PAD, y + top, INNER, mapH);
-    if (lessons.length) {
-      c.fillStyle = 'rgba(248,241,228,0.2)'; c.fillRect(PAD + 28, y + courseTop, INNER - 56, 2);
-      c.fillStyle = '#ecd098'; c.font = font(600, 23);
-      c.fillText('AI Builders 教材', PAD + 28, y + courseTop + 30);
-      c.textAlign = 'right'; c.font = font(400, 20);
-      c.fillText('已购课可读', PAD + INNER - 28, y + courseTop + 30);
-    }
-    for (const row of rows) {
-      const {source} = row, cy = y + row.y + rowH / 2;
-      c.fillStyle = isMembersOnly(source) ? '#ecd098' : '#9bd8ac';
-      roundRect(c, PAD + 28, cy - 16, 34, 32, 7); c.fill();
-      c.fillStyle = C.forest; c.font = font(700, 20); c.textAlign = 'center';
-      c.fillText(source.id.slice(1), PAD + 45, cy);
-      c.fillStyle = C.onForest; c.font = font(500, 23); c.textAlign = 'left';
-      const type = isPaidLesson(source) ? '' : sourceTypeLabel(source) + ' · ';
-      c.fillText(fitEllipsis(c, type + citationTitle(source), INNER - 106), PAD + 76, cy);
-    }
+    c.drawImage(art, PAD, y + top, INNER, mapH);
   }};
 }
 
 // The footer's QR code opens this answer's own page when it has one, otherwise the place to ask.
-function footerRow(link = '', paid = false) {
-  const h = 260;
+function qrPainter(link) {
   const qr = qrcode(0, 'M');
   qr.addData(link || SITE);
   qr.make();
+  const n = qr.getModuleCount();
+  return (c, x, y, size) => {
+    const cell = size / (n + 4);
+    c.fillStyle = '#ffffff'; roundRect(c, x - 6, y - 6, size + 12, size + 12, 14); c.fill();
+    c.fillStyle = C.ink;
+    for (let r = 0; r < n; r++) {
+      for (let col = 0; col < n; col++) {
+        if (qr.isDark(r, col)) c.fillRect(x + (col + 2) * cell, y + (r + 2) * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  };
+}
+
+function footerRow(link = '', paid = false, several = false) {
+  const h = 260;
+  const paintQr = qrPainter(link);
   return {h, link: link || SITE, footer: true, draw(c, y) {
     c.fillStyle = C.paper; c.fillRect(0, y, W, h);
     c.fillStyle = C.line; c.fillRect(0, y, W, 2);
@@ -362,42 +350,29 @@ function footerRow(link = '', paid = false) {
     c.fillStyle = C.muted; c.font = font(400, 19);
     c.fillText(paid ? 'AI整理，不是本人实时回复。' : 'AI根据立正公开的文章和视频整理，不是本人实时回复；', PAD, y + 182);
     c.fillText('重要的判断，请回到原文核对。', PAD, y + 210);
-    const size = 168, n = qr.getModuleCount(), cell = size / (n + 4);
-    const qx = W - PAD - size, qy = y + 34;
-    c.fillStyle = '#ffffff'; roundRect(c, qx - 6, qy - 6, size + 12, size + 12, 14); c.fill();
-    c.fillStyle = C.ink;
-    for (let r = 0; r < n; r++) {
-      for (let col = 0; col < n; col++) {
-        if (qr.isDark(r, col)) c.fillRect(qx + (col + 2) * cell, qy + (r + 2) * cell, Math.ceil(cell), Math.ceil(cell));
-      }
-    }
+    const size = 168, qx = W - PAD - size, qy = y + 34;
+    paintQr(c, qx, qy, size);
     c.fillStyle = C.muted; c.font = font(500, 18); c.textAlign = 'center';
-    c.fillText(link ? '扫码看这条回答' : '扫码提问', qx + size / 2, qy + size + 28);
+    c.fillText(link ? (several ? '扫码看这段对话' : '扫码看这条回答') : '扫码提问', qx + size / 2, qy + size + 28);
     c.textAlign = 'left';
   }};
 }
 
-function layout(ctx, {question, result, date, personal, link, map, kind, other}) {
+// The day the question was asked; an answer kept from before that was recorded has none.
+const dayOf = date => (date ? `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日` : '');
+
+// One answer: its conclusion, sections and limits, then its map and its sources.
+function answerRows(ctx, {result, personal, map, kind}) {
   // Never compress gaps left by a missing citation in an older answer.
   const cites = new Map((result.sources || []).map(s => [s.id, s]));
-  const rows = [header(), gap(62)];
-  // Someone else's question (別人在问什么, or an answer someone shared) is not the reader's own.
-  rows.push(...textRows(ctx, [{text: other ? '有人问' : '你的问题'}], {size: 23, lh: 1.6, weight: 600, color: C.greenText, keep: true}), gap(6));
-  rows.push(...textRows(ctx, [{text: question}], {size: 44, lh: 1.5, weight: 700, family: SERIF, color: C.ink}));
-  const day = `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
   const paid = result.sources?.some(isPaidLesson);
-  const label = result.status === 'sources-only' ? (paid ? '找到的材料' : '找到的公开材料') : (paid ? 'AI整理' : 'AI根据立正公开的文章和视频整理');
-  const meta = `${label} · ${day}`;
-  rows.push(gap(14), ...textRows(ctx, [{text: meta}], {size: 21, lh: 1.6, weight: 400, color: C.faint}));
-  rows.push(gap(30), {h: 2, draw(c, y) { c.fillStyle = C.line; c.fillRect(PAD, y, INNER, 2); }}, gap(34));
+  const rows = [];
   for (const block of markdownBlocks(result.summary)) {
     rows.push(...textRows(ctx, inlineRuns(block.text, cites), {size: 32, lh: 1.75, weight: 600, color: C.ink, strong: C.ink}));
   }
-  const mapped = mapRow(map, result, kind);
-  if (mapped) rows.push(gap(40), mapped);
   for (const section of result.sections || []) {
-    const kind = section.kind === 'application' && personal ? 'personal' : section.kind;
-    rows.push(gap(46), ...headingRows(ctx, section.heading, kind), gap(8));
+    const label = section.kind === 'application' && personal ? 'personal' : section.kind;
+    rows.push(gap(46), ...headingRows(ctx, section.heading, label), gap(8));
     markdownBlocks(section.body).forEach((block, i) => {
       if (i) rows.push(gap(16));
       rows.push(...textRows(ctx, inlineRuns(block.text, cites),
@@ -409,6 +384,8 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
       {size: 23, lh: 1.8, weight: 400, color: C.muted}));
   }
   if (result.limitations) rows.push(gap(44), limitsRow(ctx, result.limitations, cites));
+  const mapped = mapRow(map, result, kind);
+  if (mapped) rows.push(gap(44), mapped);
   if (result.sources?.length) {
     rows.push(gap(54), {h: 52, keep: true, draw(c, y) {
       c.textBaseline = 'middle';
@@ -429,8 +406,118 @@ function layout(ctx, {question, result, date, personal, link, map, kind, other})
       rows.push(gap(12), ...joinRows.map(row => ({...row, link: join})));
     }
   }
-  rows.push(gap(56), footerRow(link, paid));
   return rows;
+}
+
+function layout(ctx, {question, result, date, personal, link, map, kind, other, after, turns = []}) {
+  const rows = [header(), gap(62)];
+  // Someone else's question (別人在问什么, or an answer someone shared) is not the reader's own. A
+  // follow-up saved by itself says what it followed: alone, it may not say what it is about.
+  const lead = after ? `接着「${after}」追问` : other ? '有人问' : '你的问题';
+  rows.push(...textRows(ctx, [{text: lead}], {size: 23, lh: 1.6, weight: 600, color: C.greenText, keep: true}), gap(6));
+  rows.push(...textRows(ctx, [{text: question}], {size: 44, lh: 1.5, weight: 700, family: SERIF, color: C.ink}));
+  const paid = [result, ...turns.map(turn => turn.result)].some(value => value.sources?.some(isPaidLesson));
+  const label = result.status === 'sources-only' ? (paid ? '找到的材料' : '找到的公开材料') : (paid ? 'AI整理' : 'AI根据立正公开的文章和视频整理');
+  const meta = [label, dayOf(date)].filter(Boolean).join(' · ');
+  rows.push(gap(14), ...textRows(ctx, [{text: meta}], {size: 21, lh: 1.6, weight: 400, color: C.faint}));
+  const rule = {h: 2, draw(c, y) { c.fillStyle = C.line; c.fillRect(PAD, y, INNER, 2); }};
+  rows.push(gap(30), rule, gap(34), ...answerRows(ctx, {result, personal, map, kind}));
+  for (const turn of turns) {
+    rows.push(gap(64), {h: 3, keep: true, draw(c, y) { c.fillStyle = C.ink; c.fillRect(PAD, y, INNER, 3); }}, gap(40));
+    rows.push(...textRows(ctx, [{text: '追问'}], {size: 23, lh: 1.6, weight: 600, color: C.greenText, keep: true}), gap(4));
+    rows.push(...textRows(ctx, [{text: turn.question}], {size: 38, lh: 1.5, weight: 700, family: SERIF, color: C.ink}), gap(24));
+    rows.push(...answerRows(ctx, {result: turn.result, personal: turn.personal, map, kind}));
+  }
+  rows.push(gap(56), footerRow(link, paid, turns.length > 0));
+  return rows;
+}
+
+// ---------- One screen ----------
+
+// 3:4, what a phone shows whole and chat apps do not shrink to a strip (2026-12-22): the question,
+// the conclusion, the originals' names, and the code to the rest. The type steps down until it all
+// fits; past the smallest size the conclusion ends in an ellipsis and the code has the rest.
+const CARD_H = 1440, CARD_HEAD = 132, CARD_FOOT = 232;
+function cardLines(ctx, {question, result, turns = []}, [q, a]) {
+  const text = value => String(value || '').replace(/\[S\d+\](?!\()/g, '');
+  const lines = (runs, style, width = INNER) => wrap(ctx, units(runs, style), width);
+  const title = lines([{text: question}], {size: q, weight: 700, family: SERIF, color: C.ink});
+  const answer = markdownBlocks(text(result.summary)).map(block => lines(inlineRuns(block.text, new Map()), {size: a, weight: 500, color: C.ink, strong: C.ink}));
+  const small = {size: 27, weight: 400, color: C.muted, strong: C.ink2};
+  const sources = result.sources || [];
+  const names = sources.slice(0, 3).map(citationTitle);
+  const notes = [];
+  if (sources.length) notes.push(lines([{text: `引用${sources.length}份原文：`, bold: true}, {text: names.join('；') + (sources.length > 3 ? '等' : '')}], small));
+  if (turns.length) notes.push(lines([{text: turns.length > 1 ? `接着追问了${turns.length}次：` : '接着追问：', bold: true}, {text: turns.map(turn => turn.question).join('；')}], small));
+  // The names and follow-ups are a taste: two or three lines, never the whole picture.
+  const clipped = notes.map(note => clip(ctx, note, turns.length ? 2 : 3));
+  return {title, answer: answer.flat(), notes: clipped, q, a};
+}
+
+function clip(ctx, lines, most) {
+  if (lines.length <= most) return lines;
+  const kept = lines.slice(0, most), end = [...kept.at(-1)];
+  const mark = {...end.at(-1), text: '…', space: false};
+  mark.w = measure(ctx, mark);
+  while (end.length > 1 && lineWidth(end) + mark.w > INNER) end.pop();
+  while (end.length > 1 && (end.at(-1).space || NO_START.has(end.at(-1).text))) end.pop();
+  return [...kept.slice(0, -1), [...end, mark]];
+}
+
+function renderCard(ctx, data) {
+  const {link, other, after, result, turns = []} = data;
+  const room = CARD_H - CARD_HEAD - CARD_FOOT - 72 - 44;
+  const noteH = 44, heights = set => {
+    const notes = set.notes.reduce((sum, note) => sum + note.length * noteH, 0) + (set.notes.length ? 36 + 26 + (set.notes.length - 1) * 8 : 0);
+    const title = 46 + set.title.length * Math.round(set.q * 1.4) + 34;
+    return {notes, title, answer: set.answer.length * Math.round(set.a * 1.7)};
+  };
+  const sizes = [[80, 50], [74, 47], [68, 44], [62, 41], [56, 38], [50, 36], [46, 34], [42, 32]];
+  // The first size at which it fits, passing over one that leaves a character or two of the question
+  // alone on its last line, unless none does better.
+  const tried = sizes.map(size => { const lines = cardLines(ctx, data, size); return {set: lines, h: heights(lines)}; });
+  const fitting = tried.filter(one => one.h.title + one.h.answer + one.h.notes <= room);
+  const whole = one => one.set.title.length < 2 || lineWidth(one.set.title.at(-1)) > INNER * 0.25;
+  let {set, h} = fitting.find(whole) || fitting[0] || tried.at(-1);
+  if (h.title > room * 0.6) { set.title = clip(ctx, set.title, Math.floor((room * 0.6 - 80) / Math.round(set.q * 1.4))); h = heights(set); }
+  const fits = Math.floor((room - h.title - h.notes) / Math.round(set.a * 1.7));
+  if (set.answer.length > fits) set.answer = clip(ctx, set.answer, Math.max(1, fits));
+
+  const {canvas, c} = canvasFor(CARD_H, 1.5);
+  c.fillStyle = C.forest; c.fillRect(0, 0, W, CARD_HEAD);
+  drawSeal(c, PAD, 42, 84, C.onForest);
+  c.textBaseline = 'middle'; c.fillStyle = C.onForest; c.font = font(900, 38, SERIF);
+  c.fillText('问问立正', PAD + 84 + 20, CARD_HEAD / 2 + 1);
+  c.font = font(400, 25); c.fillStyle = 'rgba(248,241,228,0.72)'; c.textAlign = 'right';
+  c.fillText('ask.lizheng.ai', W - PAD, CARD_HEAD / 2 + 1);
+  c.textAlign = 'left';
+
+  let y = CARD_HEAD + 72;
+  c.font = font(600, 27); c.fillStyle = C.greenText;
+  c.fillText(fitEllipsis(c, after ? `接着「${after}」追问` : other ? '有人问' : '我问', INNER), PAD, y + 14);
+  y += 46;
+  for (const line of set.title) { const lh = Math.round(set.q * 1.4); drawLine(c, line, PAD, y + lh / 2, set.q); y += lh; }
+  y += 34;
+  for (const line of set.answer) { const lh = Math.round(set.a * 1.7); drawLine(c, line, PAD, y + lh / 2, set.a); y += lh; }
+  if (set.notes.length) {
+    // At the foot of the page, over the code they belong with; what room is left is over them.
+    y = CARD_H - CARD_FOOT - 44 - (h.notes - 36);
+    c.fillStyle = C.line; c.fillRect(PAD, y, INNER, 2);
+    y += 26;
+    set.notes.forEach((note, i) => { if (i) y += 8; for (const line of note) { drawLine(c, line, PAD, y + noteH / 2, 27); y += noteH; } });
+  }
+
+  const top = CARD_H - CARD_FOOT, size = 160;
+  c.fillStyle = C.paper; c.fillRect(0, top, W, CARD_FOOT);
+  c.fillStyle = C.line; c.fillRect(0, top, W, 2);
+  qrPainter(link)(c, W - PAD - size, top + (CARD_FOOT - size) / 2, size);
+  c.textBaseline = 'middle'; c.fillStyle = C.ink; c.font = font(700, 34);
+  c.fillText(!link ? '扫码问你自己的问题' : turns.length ? '扫码看完整对话和出处' : '扫码看完整回答和出处', PAD, top + 80);
+  c.fillStyle = C.muted; c.font = font(400, 24);
+  const paid = [result, ...turns.map(turn => turn.result)].some(value => value.sources?.some(isPaidLesson));
+  c.fillText(paid ? 'AI整理，不是立正本人实时回复' : 'AI根据立正公开的文章和视频整理，', PAD, top + 130);
+  c.fillText([paid ? '' : '不是本人实时回复', dayOf(data.date)].filter(Boolean).join(' · '), PAD, top + 164);
+  return canvas;
 }
 
 // ---------- Rendering ----------
@@ -448,8 +535,8 @@ function canvasFor(height, scale) {
 
 function renderLong(rows) {
   const height = rows.reduce((sum, row) => sum + row.h, 0);
-  // iOS caps canvas area near 16.7M pixels; stay under it at any length.
-  const scale = Math.min(2, Math.sqrt(15e6 / (W * height)));
+  // iOS caps canvas area near 16.7M pixels and a side at 16384; stay under both at any length.
+  const scale = Math.min(2, Math.sqrt(15e6 / (W * height)), 16000 / height);
   const {canvas, c} = canvasFor(height, scale);
   let y = 0;
   for (const row of rows) { row.draw(c, y); y += row.h; }
@@ -557,23 +644,27 @@ async function makePdf(pages, title) {
 
 // ---------- Entry ----------
 
-async function ensureFonts({question, result}) {
+async function ensureFonts({question, result, turns = []}) {
   if (!document.fonts?.load) return;
-  const headings = [question, '问问立正出处', ...(result.sections || []).map(s => s.heading)].join('');
+  const headings = ['问问立正出处', ...[{question, result}, ...turns].flatMap(turn => [turn.question, ...(turn.result.sections || []).map(s => s.heading)])].join('');
   await Promise.all([
     document.fonts.load(font(700, 34, SERIF), headings),
     document.fonts.load(font(900, 40, SERIF), '问问立正'),
   ]).catch(() => {});
 }
 
+/** kind: 'card' (one screen), 'long' (the whole answer in one image) or 'pdf'. `turns`: the follow-ups
+ *  after it, for a conversation; `after`: the question an answer saved by itself followed. */
 export async function exportAnswer(kind, data) {
   await ensureFonts(data);
+  const ctx = document.createElement('canvas').getContext('2d');
+  const read = {...data, result: readerAnswer(data.result), turns: (data.turns || []).map(turn => ({...turn, result: readerAnswer(turn.result)}))};
+  const base = `问问立正-${data.question.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 18) || '回答'}`;
+  if (kind === 'card') return {blob: await toBlob(renderCard(ctx, read), 'image/png'), name: `${base}.png`, type: 'image/png'};
   // Without a public layout the citation list still works.
   const map = await loadAnswerMap().catch(() => null);
-  const ctx = document.createElement('canvas').getContext('2d');
-  const rows = layout(ctx, {...data, result: readerAnswer(data.result), map, kind});
-  const base = `问问立正-${data.question.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 18) || '回答'}`;
-  if (kind === 'png') return {blob: await toBlob(renderLong(rows), 'image/png'), name: `${base}.png`, type: 'image/png'};
+  const rows = layout(ctx, {...read, map, kind});
+  if (kind === 'long') return {blob: await toBlob(renderLong(rows), 'image/png'), name: `${base}-长图.png`, type: 'image/png'};
   const pages = renderPages(rows, data.question);
   return {blob: await makePdf(pages, `问问立正：${data.question}`), name: `${base}.pdf`, type: 'application/pdf'};
 }

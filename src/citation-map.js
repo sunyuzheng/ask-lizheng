@@ -1,6 +1,9 @@
 import {sourceItem} from './answer-map.js';
 import {isPaidLesson, readerSource} from './source-access.js';
 
+// From how many originals on it the map says more than their names do, on the page and in what is saved.
+export const MAP_MIN = 3;
+
 // Only the public collection has timeline coordinates. Keep the answer's own
 // numbering even if several citations share one stroke or the layout is offline.
 export function citationMap(map, result) {
@@ -32,6 +35,12 @@ export function citationMap(map, result) {
 export function additionalCitations(section, sources) {
   const inline = new Set(Array.from((section.body || '').matchAll(/\[(S\d+)\](?!\()/g), match => match[1]));
   return [...new Set(section.source_ids || [])].filter(id => !inline.has(id) && sources.some(source => source.id === id));
+}
+
+// Every source a section draws on, in the text's order: those marked in its lines, then the rest.
+export function sectionCitations(section, sources) {
+  const marked = Array.from((section.body || '').matchAll(/\[(S\d+)\](?!\()/g), match => match[1]);
+  return [...new Set([...marked, ...additionalCitations(section, sources)])].filter(id => sources.some(source => source.id === id));
 }
 
 // Where the course is already above the link, lead with the lesson number.

@@ -97,12 +97,11 @@ export function openableUrl(value) {
  * question at the right ('你的问题' under one's own answer) and the tooltips' labels.
  */
 export class AnswerMap {
-  constructor(canvas, map, {onSelect, onOpen, reduce = false, ambient = false, words = {}} = {}) {
+  constructor(canvas, map, {onSelect, reduce = false, ambient = false, words = {}} = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.map = map;
     this.onSelect = onSelect;
-    this.onOpen = onOpen;
     this.reduce = reduce;
     this.ambient = ambient;
     this.words = {...WORDS, ...words};
@@ -234,10 +233,11 @@ export class AnswerMap {
       if (down && !down.moved) {
         const h = hit(at(event));
         if (h?.source) {
-          const source = this.state.sources.get(h.id);
-          const url = openableUrl(source?.url);
-          this.onSelect?.(h.id, {fromMap: !!url});
-          if (url) { window.open(url, '_blank', 'noopener,noreferrer'); this.onOpen?.(source); }
+          // Where the number is on the page, for the card that opens there (main.jsx SourcePopover).
+          this.onSelect?.(h.id, {at: {getRect: () => {
+            const box = c.getBoundingClientRect();
+            return box.width ? new DOMRect(box.left + h.x, box.top + h.y, h.w, h.h) : null;
+          }}});
         }
       }
       down = null;

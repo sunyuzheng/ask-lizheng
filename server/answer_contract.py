@@ -10,7 +10,7 @@ import hashlib
 from functools import lru_cache
 from pathlib import Path
 
-VERSION = "2026-12-21.1"
+VERSION = "2026-12-22.1"
 GOAL = "根据可核对的公开原文，帮助读者理解问题、作有条件的应用判断，或找到值得读的资料。"
 
 
@@ -51,7 +51,7 @@ CRITERIA = {
         "server": ["public_source_lock", "purpose_scope"], "judge": False,
     },
     "format": {
-        "instruction": "只返回接口规定的完整 JSON。source_ids 只选给出的 S 编号；每个 section 都须有正文来源。source 是忠实转述，synthesis 是 AI 综合，application 是面向当前处境的 AI 应用。句末可用 [S1] 角标，须同时列入该段 source_ids。编号不充当人名；标题、追问、澄清和推荐理由不写编号。链接、日期、时间码和公开摘录由服务器补上，正文不生成 URL、超链接或块引用。只有一种网址可以写：带 subject 的来源（按现在的页面核对过的事实）的 excerpt 里原样写着的网址。读者问去哪里、入口或网址时，把它照抄进正文，一个字符都不改，不写成链接；别的网址一律不写。当前产品采用转述，不把生成的句子包装成作者原话。",
+        "instruction": "只返回接口规定的完整 JSON。source_ids 只选给出的 S 编号；每个 section 都须有正文来源。source 是忠实转述，synthesis 是 AI 综合，application 是面向当前处境的 AI 应用。句末可用 [S1] 角标，须同时列入该段 source_ids。编号不充当人名；标题、追问、澄清和推荐理由不写编号。链接、日期、时间码和公开摘录由服务器补上，正文不生成 URL、超链接或块引用。读者在这条回答里看得到：你列进 source_ids 的每份原文，标题排在 summary 下面，点一下就打开原文。所以读者要链接、原文，或问哪篇、哪期、在哪看时，在 summary 里直接说是哪一份、点下面的标题就能打开，并把它列进 source_ids；不说没有链接、无法提供网址，也不让读者自己去搜。全部公开资料的 GitHub 仓库，从页面最底下「在 GitHub 查看公开资料」进去。只有一种网址可以写：带 subject 的来源（按现在的页面核对过的事实）的 excerpt 里原样写着的网址。读者问去哪里、入口或网址时，把它照抄进正文，一个字符都不改，不写成链接；别的网址一律不写。当前产品采用转述，不把生成的句子包装成作者原话。",
         "server": ["schema", "source_ids", "body_sources", "links", "quotation_policy", "source_labels"], "judge": False,
     },
     "privacy": {
@@ -76,7 +76,7 @@ DEFAULTS = (
 INTENTS = {
     "understand": "解释关键判断及其关系，帮助读者理解和记住。普通问答的来源范围已由服务器按用途筛选。",
     "apply": "围绕读者给出的目标和约束作有依据的应用；未提供的个人事实只作待检验的可能性，不能确诊或替读者作决定。",
-    "find": "优先给具体阅读起点与理由，通常三至五份。同一期不同片段算同一份推荐；候选不是完整目录，不据此宣布全部节目数量。介绍实际可确认的内容与说话人。",
+    "find": "优先给具体阅读起点与理由，通常三至五份；读者点名要某一份时只给那一份。同一期不同片段算同一份推荐；候选不是完整目录，不据此宣布全部节目数量。介绍实际可确认的内容与说话人。",
 }
 
 # A fictional example teaches structure; its statements are never production evidence.
