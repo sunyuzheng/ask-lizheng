@@ -78,6 +78,16 @@ def test_identity_is_removed_from_topic_terms_without_removing_another_latin_nam
     assert "Yuzheng Sunzi" in names.without_speaker_names("Yuzheng Sunzi", "yuzheng")
 
 
+def test_the_product_name_stays_a_topic_and_addressing_him_does_not(names):
+    index = ContextIndex.__new__(ContextIndex)
+    index.names = names
+    for question in ("问问立正这个系统背后都用了什么技术框架", "我想做一个类似“问问立正”的项目", "《问问立正》为什么不用rag", "这个问问立正的产品是怎么搭出来的"):
+        assert "问问立正" in index.topic_words(question)
+    assert index.topic_words("立正做的问问立正，立正自己用吗").count("立正") == 1
+    for question in ("问问立正，怎么看焦虑这件事", "问问立正怎么看焦虑", "想问问立正对读博怎么看"):
+        assert "立正" not in index.topic_words(question)
+
+
 def test_full_chinese_alias_is_independent_of_the_preceding_verb():
     reader = NameIndex.from_catalog({"entities": [{"entity_id":"guest:synthetic", "display_name":"张雨寒", "aliases":["张雨寒"]}]})
     for question in ["关于张雨寒的观点", "我赞同张雨寒的观点", "能否总结张雨寒", "张雨寒怎么看"]:

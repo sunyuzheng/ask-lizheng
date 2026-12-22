@@ -43,6 +43,8 @@ SOURCE_ATTRIBUTION_FIELDS = (
     "data_layer", "speaker_id", "speaker_name", "speaker_status", "fragment_id", "source_snapshot_sha256", "participant_names", "participant_entity_ids", "participant_aliases", "participant_metadata_basis", "speech_act", "content_origin", "generation_method",
 )
 QUESTION_FILLERS = re.compile("|".join(sorted(("我想", "我用", "我在", "我觉得", "我感觉", "但感觉", "不知道", "感觉", "应该", "怎么", "如何", "怎么办", "什么", "为什么", "我自己", "自己", "帮我", "请问", "能不能", "有没有", "一个", "很多", "但是", "但", "是否", "现在", "以后"), key=len, reverse=True)))
+PRODUCT_NAME = "问问立正"
+ADDRESSES_HIM = re.compile(r"\s*(?:我?想)?问问立正\s*(?:[，,：:。！!]|怎么看|怎么想|如何看|觉得|认为|对|会)")
 CONCEPTS = (
     (("学会", "学习", "教程", "真学", "学到", "learn"), "假学习 学习方法 迁移 撤掉帮助 guided mistakes"),
     (("效率", "工作价值", "fake work", "提效"), "fake work 成果 价值 表演 组织 激励"),
@@ -474,6 +476,16 @@ class ContextIndex:
         """People with at least one attributed statement, found when the store was built."""
         return self._attributed_speakers
 
+    def topic_words(self, query: str) -> str:
+        """The question without his name, which says whose view is asked for and not what about.
+
+        「问问立正」 is this product's name and is what such a question is about: taking 立正 out of it
+        left 问问, and 问问立正背后用了什么技术 found none of the posts about it (2026-12-21). Opening a
+        question with it to address him (问问立正，… / 问问立正怎么看…) still names only him."""
+        keep = "" if ADDRESSES_HIM.match(query) else PRODUCT_NAME
+        parts = query.split(PRODUCT_NAME) if keep else [query]
+        return keep.join(self.names.without_speaker_names(part, "yuzheng") for part in parts)
+
     def names_host(self, query: str) -> bool:
         """Whether the question names him (立正, 孙煜征, Yuzheng Sun…), as the subject it asks about."""
         folded = unicodedata.normalize("NFKC", query).casefold()
@@ -544,7 +556,7 @@ class ContextIndex:
         linked = self.architecture.linked_candidates(card_ids) if self.architecture else []
         auxiliary = (context + " " + prior)[:1200]
         module = self.search_module
-        focused_query = QUESTION_FILLERS.sub(" ", self.names.without_speaker_names(query[:600], "yuzheng"))
+        focused_query = QUESTION_FILLERS.sub(" ", self.topic_words(query[:600]))
         primary = [term for term in ordered_terms(module, focused_query) if term not in STOP_TERMS][:70]
         substantive = [term for term in primary if len(term) > 1]
         primary = substantive or primary

@@ -58,11 +58,13 @@ class SourceReason(BaseModel):
 class ModelAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["answered", "clarify", "unsupported"]
-    summary: str = Field(min_length=1, max_length=350)
+    # The descriptions reach the model with the schema, right where it fills these two fields: the
+    # defaults alone left every measured answer with a closing note (2026-12-21, 1,641 of 1,641).
+    summary: str = Field(min_length=1, max_length=350, description="直接回答读者的话。先写判断、做法或去处，不先交代手里有什么、缺什么。")
     sections: list[AnswerSection] = Field(max_length=3)
     followups: list[str] = Field(max_length=3)
     clarifying_questions: list[str] = Field(max_length=2)
-    limitations: str = Field(default="", max_length=900)
+    limitations: str = Field(default="", max_length=900, description="默认填空字符串。只在缺一个具体事实、而这个事实会让读者改变决定时才写：缺的是哪个事实，去哪里核对。写成“没有专门讨论…”“以上是推演”就改回空字符串。")
     source_reasons: list[SourceReason] = Field(default_factory=list, max_length=8)
     # The word a shared answer's address carries (ask.lizheng.ai/s/<date>/<slug>); never shown as text.
     slug: str = ""

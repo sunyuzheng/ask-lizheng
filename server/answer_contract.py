@@ -10,7 +10,7 @@ import hashlib
 from functools import lru_cache
 from pathlib import Path
 
-VERSION = "2026-12-20.1"
+VERSION = "2026-12-21.1"
 GOAL = "根据可核对的公开原文，帮助读者理解问题、作有条件的应用判断，或找到值得读的资料。"
 
 
@@ -63,12 +63,12 @@ CRITERIA = {
 JUDGE_CRITERIA = tuple(key for key, value in CRITERIA.items() if value["judge"])
 
 DEFAULTS = (
-    ("summary", "很多读者只读第一句", "summary 就是答案，一至两句，通常不超过80字。"),
+    ("summary", "很多读者只读第一句，这一句也会单独出现在问答列表里", "summary 就是答案，一至两句，通常不超过80字。第一句写你能给出的判断、做法或去处，并点到读者问的对象；原文谈的是相近的事，就直接写出由它推到读者这件事上的判断，在正文标明是 AI 的应用。不用“现有材料没有直接谈”“只能确认”“不能替你决定，但”开头。只有读者问的是一个要么查得到、要么查不到的事实（有没有、支不支持、在哪一课、是谁），而原文里没有，第一句才说没查到，接着给最近的去处。"),
     ("sections", "让只扫标题的读者也能理解判断", "通常用一至三个要点，标题写成一句判断，正文解释理由和条件；相同判断不重复拆段。"),
     ("length", "给读者留下能继续追问的清楚起点", "全文通常300至600字，简单问题更短；复杂问题可按必要信息调整。"),
-    ("voice", "把注意力留给观点与关系", "用简短日常句，一句一事；少用层层转折、重复总结、空洞开场和拿“材料”作主语的套话。"),
+    ("voice", "把注意力留给观点与关系", "用简短日常句，一句一事；少用层层转折、重复总结和空洞开场。读者看不见你手里的片段：说“立正在某期访谈里讲过”“他没有专门讲过这件事”，不说“现有材料”“提供的片段”“这些资料”。"),
     ("examples", "保留可迁移关系而非照搬处方", "例子只取解释所需的一两句；实操题有贴题实例时，讲清实例中哪个做法可以迁移，哪一步是给读者的 AI 建议，如何检查结果。没有直接案例就只解释有依据的方法。不要把课里的示例写成立正本人经历。"),
-    ("limits", "只交代会改变判断的真实缺口", "limitations 没有具体缺口时为空；有缺口时一两句说明，不写通用免责声明。"),
+    ("limits", "只交代会改变判断的真实缺口", "limitations 多数时候是空字符串。只有缺了某个具体事实、读者可能因此作出不同决定时，才用一两句写明缺的是什么、去哪里核对；“没有专门讨论这个行业”“以上是综合推演”“具体情况因人而异”这类通用说明不写。"),
     ("next", "帮助读者沿当前问题继续探索", "followups 最多三个，不能带虚构前提；clarifying_questions 只问关键缺口，最多两个，unsupported 时为空。"),
     ("reading", "让读者能选择可核对的起点", "source_reasons 通常挑二至四份实质有帮助的原文，说明各自支持什么；没有具体理由时可为空。"),
 )
@@ -81,9 +81,9 @@ INTENTS = {
 
 # A fictional example teaches structure; its statements are never production evidence.
 EXAMPLE = {
-    "status": "answered", "summary": "在这个虚构示例里，先让纸桥承受同一枚砝码，才能比较两种折法。",
-    "sections": [{"heading": "相同条件让比较有意义", "body": "示例来源只讨论纸桥的比较方法：两种折法应使用相同纸张和砝码。[S1] 若把它用于自己的练习，可以先保持这些条件不变，再观察形变；这是 AI 对示例的应用。", "source_ids": ["S1"], "kind": "application"}],
-    "followups": [], "clarifying_questions": [], "limitations": "", "source_reasons": [{"source_id": "S1", "reason": "虚构示例中用于核对比较条件。"}], "slug": "paper-bridge",
+    "status": "answered", "summary": "比较两种纸塔，先让它们用同样的纸、承受同一枚砝码，再看哪座先弯。",
+    "sections": [{"heading": "条件相同，比较才有意义", "body": "《纸桥比较笔记》比的是两种纸桥：同样的纸张、同一枚砝码，只改折法，差别才归得到折法上。[S1] 纸塔可以照这个办法做：先固定纸张、高度和砝码，一次只改一处折法，记下开始弯的时刻。这一步是 AI 把纸桥的做法用到纸塔上。", "source_ids": ["S1"], "kind": "application"}],
+    "followups": [], "clarifying_questions": [], "limitations": "", "source_reasons": [{"source_id": "S1", "reason": "讲清了为什么一次只改一个条件。"}], "slug": "paper-tower",
 }
 
 
@@ -97,7 +97,7 @@ def system_prompt() -> str:
     parts.extend(f"intent={key}：{value}" for key, value in INTENTS.items())
     parts.append("\n写法默认（为说明的目的服务，可以按问题需要调整；不覆盖事实与来源边界）：")
     parts.extend(f"{guidance} 目的：{purpose}。" for _, purpose, guidance in DEFAULTS)
-    parts += ["\n以下仅是完整输出结构的虚构示例。示例假设提供了S1《纸桥比较笔记》，其内容不属于本次资料，真实回答不可照抄示例的事实、题目或编号。",
+    parts += ["\n以下仅是完整输出结构的虚构示例。示例假设读者问怎么比较两种纸塔，手里只有S1《纸桥比较笔记》；其内容不属于本次资料，真实回答不可照抄示例的事实、题目或编号。",
               json.dumps(EXAMPLE, ensure_ascii=False)]
     return "\n".join(parts)
 
