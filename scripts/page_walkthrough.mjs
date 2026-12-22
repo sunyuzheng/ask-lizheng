@@ -41,7 +41,10 @@ const ask = async (page, question) => { await page.fill('#question', question); 
 
 if (offline) {
   const {checkDrafts} = await import('./page_rig_checks.mjs');
-  await checkDrafts({browser, url: URL_, check, shot, meta: await meta.json()});
+  const {checkMetrics} = await import('./page_metrics_checks.mjs');
+  const settings = await meta.json();
+  await checkDrafts({browser, url: URL_, check, shot, meta: settings});
+  await checkMetrics({browser, url: URL_, check, meta: settings});
 }
 
 // Asking, then reading what others asked while the answer is written above.

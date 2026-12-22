@@ -72,6 +72,18 @@ export async function checkDrafts({browser, url, check, shot, meta}) {
     }));
     check(`${width}: public notice and send button visible before scrolling`, visible && await fits());
   }
+  await page.setViewportSize({width: 390, height: 664});
+  const glance = page.locator('.hero-live > button');
+  await glance.first().waitFor(); // the width above was a desktop's
+  const seen = await page.evaluate(() => ({
+    questions: [...document.querySelectorAll('.hero-live > button')].map(button => Math.round(button.getBoundingClientRect().bottom)),
+    composer: Math.round(document.querySelector('.composer').getBoundingClientRect().top),
+    notice: Math.round(document.querySelector('.notice').getBoundingClientRect().bottom), height: innerHeight,
+  }));
+  check('390: two questions others asked are above the question box, and the notice still shows', seen.questions.length === 2
+    && seen.questions.every(bottom => bottom <= seen.composer) && seen.notice <= seen.height, seen);
+  await page.setViewportSize({width: 375, height: 553});
+  check('375 short screen: the questions step aside', !await glance.first().isVisible());
   await page.setViewportSize({width: 360, height: 800});
   const examples = '.mode-example,.example-row,.next-example,.starter-grid';
   for (const [name, selector] of [

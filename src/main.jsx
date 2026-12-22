@@ -4,11 +4,12 @@ import ReactMarkdown from 'react-markdown';
 import {LoaderCircle, X} from 'lucide-react';
 import './style.css';
 import {askLoginHere, beginAskLogin, finishAskLogin, logoutAsk, readAskAccount, takeAskDraft} from './account-client.js';
-import {askedAgo, discoveryDetail, discoveryLink, discoveryLists, discoveryPage, discoveryView, likeState, readLikes, rememberLike, voteDiscovery} from './discovery.js';
+import {askedAgo, discoveryDetail, discoveryLink, discoveryLists, discoveryPage, discoveryView, glanceCards, likeState, readLikes, rememberLike, voteDiscovery} from './discovery.js';
 import {changedDiscoveryIds, watchDiscoveryLists} from './discovery-refresh.js';
 import {conversationAt, forgetAll, forgetAsked, keepConversation, readHistory} from './history.js';
 import {homeQuestion} from './home-question.js';
 import {IN_APP} from './in-app.js';
+import {analyticsRoute, askMetrics, whenVisible} from './ask-metrics.js';
 import {answerPage, copyWhenReady, createShareLink, IN_WECHAT, shareDisplay} from './share-link.js';
 import {markUsage, startUsage, watchUsage} from './usage.js';
 import {MARK_PATHS} from './mark.js';
@@ -83,12 +84,12 @@ const APP_BADGES = (() => {
 })();
 // Where a link to the membership page sits, so its visits can be told apart there.
 const stayLink = medium => `${LINKS.stay}?utm_source=ask-lizheng&utm_medium=${medium}`;
-// Visits in the iPhone app count as their own surface.
+// Both native apps and the mini program use the app surface.
 const SURFACE = IN_APP ? 'app' : 'ask';
 // The subtitle names the source material; the detailed layers and attribution are below.
 const START = {
   title: ['卡住的时候', '问问立正'],
-  identity: '问答会公开。回答由 AI 生成，立正本人不实时回复。',
+  identity: '回答由 AI 生成，立正本人不实时回复。',
 };
 // Questions others asked, published as they were asked (2026-10-05; before, with personal details removed).
 const DISCOVERY = {
@@ -208,12 +209,21 @@ const SHARE = {
 
 // Visits and a few clicks are counted by Vercel Web Analytics, which lizheng.ai's hosts serve;
 // the counts carry no question text. Elsewhere, such as a local build, nothing loads.
-const analytics = /(^|\.)lizheng\.ai$/.test(location.hostname);
-if (analytics) {
-  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
-  document.head.append(Object.assign(document.createElement('script'), {defer: true, src: '/_vercel/insights/script.js'}));
+function loadAnalytics() {
+  if (!/(^|\.)lizheng\.ai$/.test(location.hostname)) return false;
+  try {
+    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    window.va('beforeSend', analyticsRoute);
+    document.head.append(Object.assign(document.createElement('script'), {defer: true, src: '/_vercel/insights/script.js'}));
+    return true;
+  } catch { return false; }
 }
-const track = (name, data) => { if (analytics) window.va('event', {name, data}); };
+const analytics = loadAnalytics();
+const track = (name, data) => {
+  if (!analytics) return;
+  try { window.va('event', {name, data}); } catch { /* A blocked event must never interrupt a question. */ }
+};
+const metrics = askMetrics({surface: SURFACE, mark: markUsage, track});
 const sourceKind = url => {
   try {
     const host = new URL(url).hostname;
@@ -251,7 +261,7 @@ const APP_BUTTONS = {
   apk: {name: '安卓安装包', label: '下载安卓安装包', icon: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4.5-4.5M12 14l4.5-4.5M4.5 15.5V19a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3.5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>},
 };
 function AppBadges() {
-  const open = key => track('Ask App Link', {surface: SURFACE, app: key, location: 'stage'});
+  const open = key => track('Ask App Link', {surface: SURFACE, app: key});
   return <div className="apps">
     <span className="apps-label">下载App</span>
     {APP_BADGES.map(({key, href}) => {
@@ -356,6 +366,12 @@ function SectionBlock({section, sources, onSelect, personal}) {
   </section>;
 }
 
+function Summary({onVisible, children}) {
+  const ref = useRef(null);
+  useEffect(() => whenVisible(ref.current, onVisible), [onVisible]);
+  return <div className="summary" ref={ref}>{children}</div>;
+}
+
 function Working({message, elapsed, other, onStop, onSelect, onReport, onOther}) {
   const candidates = message.previewSources || [];
   const stale = message.lastActivity && Date.now() - message.lastActivity > 12000;
@@ -378,7 +394,7 @@ function Working({message, elapsed, other, onStop, onSelect, onReport, onOther})
     {message.partial && <div className="partial">
       <h3>正在写的回答</h3>
       <small>{message.partial.sections.length ? '这些段落的出处编号已经核对，完整回答还在生成。' : '先看结论，分段说明和出处还在写。'}</small>
-      {message.partial.summary && <div className="summary"><Markdown text={message.partial.summary} sources={message.partial.sources} onSelect={onSelect}/></div>}
+      {message.partial.summary && <Summary onVisible={message.onVisible}><Markdown text={message.partial.summary} sources={message.partial.sources} onSelect={onSelect}/></Summary>}
       {message.partial.sections.map((section, index) => <SectionBlock key={index} section={section} sources={message.partial.sources} onSelect={onSelect} personal={!!message.context}/>)}
     </div>}
     <AnswerMapPanel message={message} live onSelect={onSelect} onOpen={source => trackSource(source.url)}/>
@@ -787,7 +803,7 @@ function Report({report, onClose}) {
   async function send() {
     setState('sending');
     const result = await sendReport(reportPayload({surface: SURFACE, place: report.place, text, turn: report.turn}));
-    track('Ask Report', {surface: SURFACE, place: report.place, step: result});
+    track('Ask Report', {surface: SURFACE, step: result});
     setState(result);
   }
   return <div className="backdrop" onClick={onClose}>
@@ -843,7 +859,7 @@ function App() {
       elapsed: waiting ? elapsed : m.elapsed ?? m.waited, quiet: waiting && m.lastActivity ? (Date.now() - m.lastActivity) / 1000 : undefined,
       stage: waiting ? m.progress?.stage : undefined, error: m.errorCode || m.result?.failure_code, status: m.result?.status,
       model: m.model, share: answerPage(m.result?.share) || shares[m.id]?.url};
-    track('Ask Report', {surface: SURFACE, place, step: 'open'});
+    track('Ask Report Open', {surface: SURFACE, place});
     setReporting({place, turn});
   };
   const [exporting, setExporting] = useState('');
@@ -860,9 +876,9 @@ function App() {
   const [discoveryState, setDiscoveryState] = useState('loading');
   // Anonymous usage of this page view for the owner's dashboard (usage.js): reading time, scroll
   // depth, whether the list of questions others asked was seen, and what was used.
-  // A shared answer's readers are counted by lizheng.ai as share views; one who asks from it is counted here then.
-  const usageStarted = useRef(!SHARED);
-  useEffect(() => (SHARED ? undefined : startUsage(IN_APP ? 'app' : 'ask')), []);
+  // A shared document is a visit too. The separate shared_view mark requires the embedded
+  // summary to enter a visible viewport. The server's share_view counts GETs independently.
+  useEffect(() => startUsage(SURFACE), []);
   // Which list shows (最近问, unless only common questions exist yet or a link asked for 最常问),
   // its first four or all of it.
   const [view, setView] = useState('recent');
@@ -1412,7 +1428,7 @@ function App() {
   // Its own page, as its answer (or, before that is read, its card) gives it.
   const cardLink = card => discoveryLink(card.public_id, cardDetails[card.public_id]?.share_url || card.share_url);
   const cardShare = card => ({phase: 'ready', url: cardLink(card), ...cardShares[card.public_id]});
-  const sharedCard = (card, action) => { markUsage('d_share'); track('Ask Discovery Share', {surface: SURFACE, view, action}); };
+  const sharedCard = (card, action) => { markUsage('d_share'); track('Ask Discovery Share', {surface: SURFACE, action}); };
   const copyCard = async card => {
     sharedCard(card, 'copy');
     setCardShare(card.public_id, {copied: await copyWhenReady(cardLink(card))});
@@ -1500,14 +1516,19 @@ function App() {
       query_log_notice: ops ? (publicArchive ? 'v4' : 'v3') : 'v1', ...(ops ? {conversation_id: conversationId.current} : {})}),
       ...(publicArchive && courseEnabled(meta) ? {paid_course_notice: 'v1'} : {}),
       ...(IN_APP ? {ai_consent_model: meta?.model || 'AI'} : {})};
-    if (!usageStarted.current) { usageStarted.current = true; startUsage(IN_APP ? 'app' : 'ask'); }
-    if (!retry) { markUsage('ask'); track('Ask Question', {surface: SURFACE, from: questionFrom.current}); questionFrom.current = 'typed'; }
     const id = retry?.id || Date.now(), started = performance.now(), controller = new AbortController();
-    let timedOut = false;
+    const attempt = metrics.submit({started, from: questionFrom.current, retry: !!retry, followup: history.length > 0,
+      shared: !!SHARED && messages[0]?.result === SHARED.answer});
+    if (!retry) questionFrom.current = 'typed';
+    // A hidden tab can still receive the answer. Only leaving the document ends this attempt.
+    // Capture before usage.js sends its final marks, and skip temporary back/forward caching.
+    const onLeave = event => { if (!event.persisted) attempt.abandon('pagehide'); };
+    window.addEventListener('pagehide', onLeave, {capture: true});
+    let timedOut = false, networkQuota = false;
     const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 110000);
     if (!messages.length) enterPage('thread');
     abort.current = controller;
-    setMessages(prev => [...prev.filter(m => m.id !== id), {id, question: payload.question, intent: payload.intent, context: payload.context, request: payload, previewSources: retry?.previewSources || [], model: meta?.model || 'AI'}]);
+    setMessages(prev => [...prev.filter(m => m.id !== id), {id, question: payload.question, intent: payload.intent, context: payload.context, request: payload, onVisible: attempt.visible, previewSources: retry?.previewSources || [], model: meta?.model || 'AI'}]);
     setReplacement(null);
     setQuestion(prev => (!retry || prev.trim() === payload.question ? '' : prev));
     setBusy(true); setError(''); setSelected(''); setSourceTurn(null); setEditingSituation(false); setArrived(null);
@@ -1527,7 +1548,10 @@ function App() {
         return failure(body.code, 'AI模型已更新，这次没有交给AI处理，也不扣次数。重新生成前会请你再次同意。');
       }
       // `scope: network`: a shared network's daily guest limit ran out, not this person's own 3.
-      if (body?.code === 'quota_exhausted' && body.scope === 'network') return failure('quota_exhausted', MESSAGES.networkQuota);
+      if (body?.code === 'quota_exhausted' && body.scope === 'network') {
+        networkQuota = true;
+        return failure('quota_exhausted', MESSAGES.networkQuota);
+      }
       if (body?.code === 'quota_exhausted') { seeQuota({remaining: 0}); return failure('quota_exhausted', MESSAGES.quota); }
       if (body?.code === 'ops_storage_unavailable') return failure(body.code, '未能确认问题保存，这次没有开始生成，也不扣次数。请重试。');
       if (body?.code === 'membership_unavailable') return failure(body.code, MESSAGES.membership);
@@ -1567,7 +1591,7 @@ function App() {
         else if (name === 'quota') seeQuota(value);
         else if (name === 'result') {
           received = true;
-          if (value.status === 'answered') markUsage('answer');
+          attempt.result(value.status, value.retryable);
           seeQuota(value.quota);
           // `fresh`: answered in this visit, so 我的提问 keeps the conversation again (below).
           update({result: value, partial: undefined, elapsed: Math.round((performance.now() - started) / 1000), fresh: value.status === 'answered'});
@@ -1594,6 +1618,9 @@ function App() {
         reader.releaseLock();
       }
     } catch (err) {
+      if (timedOut) attempt.error('relay_timeout');
+      else if (controller.signal.aborted) attempt.abandon(abort.current === controller ? 'stop' : 'navigation');
+      else attempt.error(networkQuota ? 'network_quota' : err instanceof TypeError ? 'connection_lost' : err.code);
       // Back/Forward stopped this request. Never restore its input or error in a different page.
       if (abort.current !== controller) return;
       const message = timedOut || err.code === 'relay_timeout' ? MESSAGES.timeout
@@ -1607,6 +1634,7 @@ function App() {
       update({error: message, errorCode: controller.signal.aborted && !timedOut ? 'stopped' : err.code, waited: Math.round((performance.now() - started) / 1000)});
       setQuestion(prev => (prev.trim() ? prev : payload.question));
     } finally {
+      window.removeEventListener('pagehide', onLeave, {capture: true});
       clearTimeout(deadline);
       if (abort.current === controller) { controller.abort(); setBusy(false); abort.current = null; refreshAccount(); }
     }
@@ -1764,6 +1792,7 @@ function App() {
   const filled = BACKGROUND.filter(field => background[field.key].trim()).map(field => background[field.key].trim());
   const placeholder = mode === 'ask' && personal ? current.personalPlaceholder : current.placeholder;
   const outOfQuota = account?.enabled && !account.unavailable && !account.founding && account.remaining === 0;
+  useEffect(() => { if (!busy && outOfQuota) metrics.emptyQuota(); }, [busy, outOfQuota]);
   // The homepage's question goes as soon as 提问 could be pressed; once, and not after it was changed.
   useEffect(() => {
     const home = pendingHome.current;
@@ -1786,7 +1815,12 @@ function App() {
       </div>}
       <label className="sr-only" htmlFor="question">你的问题</label>
       <textarea id="question" ref={input} maxLength={2000} value={question} rows={conversation ? 1 : 2}
-        onChange={event => { setReplacement(null); setQuestion(event.target.value); if (!event.target.value.trim() || questionFrom.current === 'home') questionFrom.current = 'typed'; }} placeholder={conversation ? (mode === 'find' ? '还想读哪方面的？' : '接着问，或者换一个问题') : placeholder}
+        onChange={event => {
+          const value = event.target.value;
+          if (value.trim()) metrics.edit();
+          setReplacement(null); setQuestion(value);
+          if (!value.trim() || questionFrom.current === 'home') questionFrom.current = 'typed';
+        }} placeholder={conversation ? (mode === 'find' ? '还想读哪方面的？' : '接着问，或者换一个问题') : placeholder}
         onKeyDown={event => {
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
         }}/>
@@ -1899,9 +1933,16 @@ function App() {
           <h1>{START.title[0]}<br/>{START.title[1]}</h1>
           <p className="intro"><Phrases text={introSource(meta?.counts)}/></p>
           <p className="identity"><Phrases text={START.identity}/></p>
-          {hasDiscovery && <a className="hero-live" href="#questions" onClick={toQuestions}>
-            {DISCOVERY.title}{publicTotal ? ` · ${publicTotal} 条` : ''}<span aria-hidden="true">↓</span>
-          </a>}
+          {/* Its lines are there while the questions load, so the question box does not move under a finger. */}
+          {!noList && <div className="hero-live">
+            <a href="#questions" onClick={toQuestions}>
+              {DISCOVERY.title}{publicTotal ? ` · ${publicTotal} 条` : ''}<span aria-hidden="true">↓</span>
+            </a>
+            {!wideStage && !questionLists && [0, 1].map(i => <i key={i} aria-hidden="true"/>)}
+            {!wideStage && questionLists && glanceCards(recentCards).map(card => <button type="button" key={card.public_id} onClick={() => openFromLive(card, 'first')}>
+              <time dateTime={card.asked_at}>{askedAgo(card.asked_at)}</time><span>{card.question}</span>
+            </button>)}
+          </div>}
         </section>
         {composer}
         {APP_BADGES.length > 0 && <AppBadges/>}
@@ -1972,7 +2013,10 @@ function App() {
                   {m.result.status === 'sources-only'
                     ? <p className="answer-meta"><span>找到的材料</span></p>
                     : <p className="answer-meta"><span>{sources.some(isPaidLesson) ? 'AI整理' : 'AI根据公开材料整理'}</span><small>{m.model}{m.elapsed ? ` · ${m.elapsed}秒` : ''}</small></p>}
-                  <div className="summary"><Markdown text={m.result.summary} sources={sources} onSelect={select}/></div>
+                  <Summary onVisible={m.result.status === 'answered' && m.result.summary
+                    ? (m.result === SHARED?.answer ? metrics.sharedVisible : m.onVisible) : undefined}>
+                    <Markdown text={m.result.summary} sources={sources} onSelect={select}/>
+                  </Summary>
                   {sources.length > 0 && <AnswerMapPanel message={m} selected={sourceTurn === m.id ? selected : null} onSelect={select} onOpen={source => trackSource(source.url)}/>}
                   {(m.result.sections || []).map((section, i) => <SectionBlock key={i} section={section} sources={sources} onSelect={select} personal={m.shared && m.personal ? 'asker' : !!(m.context || m.personal)}/>)}
                   {m.result.clarifying_questions?.length > 0 && <div className="clarify">

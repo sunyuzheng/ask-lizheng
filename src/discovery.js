@@ -53,6 +53,13 @@ export async function discoveryLists(signal) {
 
 // When a question was asked, the way people say it: 刚刚, 23分钟前, 3小时前, 2天前, then the date.
 // Ops gives the time to five minutes; completed conversations are processed every minute.
+// The phone's first screen has one line for each of two questions. Of the newest, those that can be
+// read whole on a line come first; the list below keeps every question in its own order.
+export function glanceCards(cards, count = 2, fits = 20) {
+  const newest = cards.slice(0, 12), whole = newest.filter(card => card.question.trim().length <= fits);
+  return [...whole, ...newest.filter(card => !whole.includes(card))].slice(0, count);
+}
+
 export function askedAgo(iso, now = Date.now()) {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return '';

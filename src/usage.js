@@ -3,11 +3,15 @@
 // which parts are used, each sent once per page view. No text and no account; the server counts
 // the anonymous browser cookie the daily limit already uses. lizheng.ai's homepage has the same
 // module (client/src/lib/ask-usage.ts), and its server keeps the list of marks (shared/ask-usage.ts).
+import {APP_CLIENT} from './in-app.js';
+
 const ENDPOINT = '/api/ask-lizheng/usage';
 const IDLE_MS = 30_000;
 const TIME = [[10_000, 't10'], [30_000, 't30'], [60_000, 't60'], [180_000, 't180'], [600_000, 't600']];
 const DEPTH = [[0.25, 's25'], [0.5, 's50'], [0.75, 's75'], [0.98, 's100']];
 const INPUT = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'];
+// Batch milestones before a long-lived mobile page can be discarded without a final pagehide.
+const MILESTONES = new Set(['ask', 'answer', 'first', 'failed', 'abandon', 'quota', 'retry', 'shared_view', 'shared_ask', 'followup']);
 const NONE = {mark() {}, watch() {}, stop() {}};
 let current = NONE;
 
@@ -26,7 +30,9 @@ export function startUsage(surface) {
 }
 
 function tracker(surface) {
-  const marks = new Set(), sent = new Set();
+  const marks = new Set(['ask_v2']), sent = new Set();
+  if (surface === 'app' && ['ios', 'android', 'mini'].includes(APP_CLIENT)) marks.add('client_' + APP_CLIENT);
+  let viewed = document.visibilityState === 'visible', pending = 0;
   let engaged = 0, reported = 0, last = performance.now(), input = last, started = false, stopped = false;
   const active = () => { input = performance.now(); };
   const tick = () => {
@@ -52,31 +58,49 @@ function tracker(surface) {
     reported += added;
     return JSON.stringify({v: 1, surface, view: view ? 1 : 0, engaged_ms: added, marks: fresh});
   };
-  const post = data => void fetch(ENDPOINT, {method: 'POST', body: data, keepalive: true, credentials: 'same-origin', headers: {'Content-Type': 'text/plain'}}).catch(() => {});
+  const post = data => void fetch(ENDPOINT, {method: 'POST', body: data, keepalive: true, credentials: 'same-origin',
+    referrerPolicy: 'strict-origin', headers: {'Content-Type': 'text/plain'}}).catch(() => {});
   // The first send is an ordinary request, so the cookies it may set are kept; the rest go as
-  // beacons whenever the page is hidden, which also covers closing it.
+  // beacons on new milestones or when the page is hidden, which also covers closing it.
   const begin = () => {
-    if (started || stopped) return;
+    if (!viewed || started || stopped) return;
     started = true;
     measure();
     const data = body(true);
     if (data) post(data);
   };
   const flush = () => {
-    if (!started) return;
+    window.clearTimeout(pending);
+    pending = 0;
+    if (!started) return begin();
     const data = body(false);
-    if (data && !navigator.sendBeacon?.(ENDPOINT, new Blob([data], {type: 'text/plain'}))) post(data);
+    if (!data) return;
+    try {
+      if (navigator.sendBeacon?.(ENDPOINT, new Blob([data], {type: 'text/plain'}))) return;
+    } catch { /* A WebView can disable beacons. */ }
+    post(data);
   };
-  const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      if (!viewed) input = performance.now();
+      viewed = true;
+      last = performance.now();
+      begin();
+    } else flush();
+  };
   for (const type of INPUT) window.addEventListener(type, active, {passive: true, capture: true});
   window.addEventListener('scroll', onScroll, {passive: true});
-  document.addEventListener('visibilitychange', onHide);
+  document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide', flush);
   const timer = window.setInterval(tick, 1_000);
   const opening = window.setTimeout(begin, document.readyState === 'complete' ? 300 : 1_500);
   const observers = [];
   return {
-    mark: name => { marks.add(name); },
+    mark(name) {
+      if (marks.has(name)) return;
+      marks.add(name);
+      if (!pending && MILESTONES.has(name)) pending = window.setTimeout(flush, 750);
+    },
     watch(element, name) {
       if (!element || typeof IntersectionObserver === 'undefined') return;
       const observer = new IntersectionObserver(entries => {
@@ -91,10 +115,11 @@ function tracker(surface) {
       stopped = true;
       window.clearInterval(timer);
       window.clearTimeout(opening);
+      if (frame) cancelAnimationFrame(frame);
       observers.forEach(observer => observer.disconnect());
       for (const type of INPUT) window.removeEventListener(type, active, {capture: true});
       window.removeEventListener('scroll', onScroll);
-      document.removeEventListener('visibilitychange', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flush);
     },
   };

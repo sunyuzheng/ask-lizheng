@@ -1,4 +1,10 @@
-// The iPhone app shows this page with AskLizhengApp/<version> in its user agent. App Store rules
-// keep purchase links and prices out of the app; verifying an existing Founding Member stays.
-// A WeChat mini program shows it in a web-view, whose user agent says miniProgram; the same rules apply.
-export const IN_APP = typeof navigator !== 'undefined' && /AskLizhengApp\/|miniProgram/i.test(navigator.userAgent);
+// The app shells identify themselves, even when the underlying WebView looks like a browser.
+// Preserve the same consent and purchase-link rules on an unrecognized native platform.
+export function appClient(ua) {
+  if (/miniProgram/i.test(ua)) return 'mini';
+  if (!/AskLizhengApp\//i.test(ua)) return '';
+  if (/Android/i.test(ua)) return 'android';
+  return /iPhone|iPad|iPod|Macintosh/i.test(ua) ? 'ios' : 'unknown';
+}
+export const APP_CLIENT = appClient(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+export const IN_APP = !!APP_CLIENT;

@@ -421,7 +421,7 @@ main {
 
 /* On a narrow screen, the questions others ask are below: how many arrived today, and the way down.
    On a wide one they are beside the question box instead (.live). */
-.hero-live,
+.hero-live > a,
 .live-more {
   display: inline-flex;
   align-items: center;
@@ -434,12 +434,66 @@ main {
 }
 
 .hero-live {
-  gap: 8px;
   margin-top: 14px;
   font-variant-numeric: tabular-nums;
 }
 
-:is(.hero-live, .live-more):hover {
+.hero-live > a {
+  gap: 8px;
+}
+
+/* The two newest questions, one line each: tapping one opens its answer in the list below. */
+.hero-live > button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 15.5px;
+  line-height: 1.5;
+  text-align: left;
+  color: var(--on-forest);
+  cursor: pointer;
+}
+
+.hero-live > i {
+  display: block;
+  height: 37px;
+}
+
+.hero-live > a + :is(button, i) {
+  margin-top: 5px;
+}
+
+.hero-live > button time {
+  flex: none;
+  min-width: 4.6em;
+  font-size: 12.5px;
+  color: var(--on-forest-2);
+}
+
+.hero-live > button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-live > button:hover span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* A short screen keeps 提问 and what it makes public in view; the questions are one tap down. */
+@media (max-height: 640px) {
+  .hero-live > :is(button, i) {
+    display: none;
+  }
+}
+
+:is(.hero-live > a, .live-more):hover {
   color: var(--on-forest);
 }
 
