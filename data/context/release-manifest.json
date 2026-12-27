@@ -47,8 +47,8 @@
     "structured_public_dialogues": 516,
     "structured_dialogue_cues": 324836,
     "guest_entities": 161,
-    "guest_sources": 434,
-    "guest_appearances": 458,
+    "guest_sources": 435,
+    "guest_appearances": 461,
     "guest_slug_routes": 167,
     "guest_articles": 23,
     "guest_redirects": 3,
@@ -67,14 +67,14 @@
     "community_comments_reviewed": 2519,
     "knowledge_bank_catalog": 181,
     "knowledge_bank_full_text": 43,
-    "video_catalog": 981,
+    "video_catalog": 982,
     "video_transcripts": 439,
     "video_dialogue_transcripts": 483,
     "outdated_statement_markers": 21,
-    "video_metadata_only": 68,
+    "video_metadata_only": 69,
     "member_video_transcripts": 218,
     "member_video_solo_reviewed": 45,
-    "known_guest_videos": 421,
+    "known_guest_videos": 422,
     "external_guest_appearances": 36,
     "english_community_catalog": 50,
     "english_community_full_text_files": 49,
@@ -138,7 +138,7 @@
     {
       "path": "INDEX.md",
       "bytes": 11286,
-      "sha256": "5376f4c62c7e89e469b4fdfb7781a771adf04f31e96d5a496dd8c954c7421e9c",
+      "sha256": "fc3f4baa23a2f9b805170830174bb0d0a70fd0c659a9bfbc7c49efbdcc83ff8f",
       "license": "CC0-1.0"
     },
     {
@@ -275,14 +275,14 @@
     },
     {
       "path": "catalog/guest-names.json",
-      "bytes": 87099,
-      "sha256": "0e2b401285d9b7c24dbc88e00d7281054a19a2a1be717469db50862bd967720a",
+      "bytes": 87259,
+      "sha256": "24b9cec21621de54515859685e4c665c6d660d6dcb12c49f74b1ac71461e6eb9",
       "license": "CC0-1.0"
     },
     {
       "path": "catalog/guests.json",
-      "bytes": 1087769,
-      "sha256": "682de98694844ce1ff12c726e879dd17d9cc96ca6a3daf5a9330fd3370c84dec",
+      "bytes": 1092101,
+      "sha256": "9bd75e155b8f899d5497caf2ab28c3337b25f46c4137509d40e803061e578467",
       "license": "CC0-1.0"
     },
     {
@@ -299,14 +299,14 @@
     },
     {
       "path": "catalog/videos.jsonl",
-      "bytes": 1456258,
-      "sha256": "7a3eb0cc2f9118898451a6c44a187a0af470908d1f2a959e087f1b355bacaa13",
+      "bytes": 1457453,
+      "sha256": "565a415d57ce7e3c8e7760657aa5e04e843a75461d92f751bb5b67514a8b3d23",
       "license": "CC0-1.0"
     },
     {
       "path": "catalog/works.json",
-      "bytes": 10479,
-      "sha256": "b042afaba5968c6ca6febc743c237e14a191f6b69ddbbaac142e929876a0fe66",
+      "bytes": 10745,
+      "sha256": "c4c2e82a6d75d22fee1c11f1004bfcfadda1aa59042478290086bfad0ed5c9a9",
       "license": "CC0-1.0"
     },
     {
@@ -449,8 +449,8 @@
     },
     {
       "path": "config/work-links.json",
-      "bytes": 854,
-      "sha256": "320efeda4c4ed80e0210ef4e6ef99cd1b3e0b9d8b910fa27ccecc9b52d5cd3df",
+      "bytes": 1005,
+      "sha256": "6c77d53dba6d49353f9a8348b051c1ce58685f8473656923311efd28b5cf03b5",
       "license": "CC0-1.0"
     },
     {
@@ -11585,8 +11585,8 @@
     },
     {
       "path": "docs/guest-name-sources.md",
-      "bytes": 729,
-      "sha256": "83bbe27d7ac82762aaf2cb352d9d4e2170ad317c501ab75a5ac771e7b5e38294",
+      "bytes": 938,
+      "sha256": "39f5351bd5c2d08efa2eece919f549b155cd7ee4f86bf73cdb4c8aba19fe0e18",
       "license": "MIT"
     },
     {
@@ -11699,8 +11699,8 @@
     },
     {
       "path": "index/videos.md",
-      "bytes": 195467,
-      "sha256": "70680d7bf16f0e95749843a5dd982c56ffece475ce9e794a64a3dd1e71342030",
+      "bytes": 195653,
+      "sha256": "e1876fcff6c657c50249ac8e1b2abcd390b5363c3096ea7c36f71bb5bf0e8be1",
       "license": "CC0-1.0"
     },
     {
